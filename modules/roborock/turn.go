@@ -29,17 +29,17 @@ const (
 
 // TURNConfig configures the STUN/TURN relay advertised by POST /fwapi/createca.
 type TURNConfig struct {
-	Mode       TURNMode `json:"mode,omitempty"`        // disabled | embedded | external
-	BindHost   string   `json:"bind_host,omitempty"`   // default "0.0.0.0"
-	Host       string   `json:"host,omitempty"`        // LAN hostname or IP reachable by robot & viewer
-	PublicIP   string   `json:"public_ip,omitempty"`   // optional override for embedded relay advertised IPv4
-	Port       int      `json:"port,omitempty"`        // default 3478
-	RelayMin   uint16   `json:"relay_min,omitempty"`   // default 49160
-	RelayMax   uint16   `json:"relay_max,omitempty"`   // default 49179
-	Username   string   `json:"username,omitempty"`    // long-term TURN username
-	Password   string   `json:"password,omitempty"`    // long-term TURN password
-	Realm      string   `json:"realm,omitempty"`       // defaults to Host
-	TTL        int      `json:"ttl,omitempty"`         // default 86400
+	Mode     TURNMode `json:"mode,omitempty"`      // disabled | embedded | external
+	BindHost string   `json:"bind_host,omitempty"` // default "0.0.0.0"
+	Host     string   `json:"host,omitempty"`      // LAN hostname or IP reachable by robot & viewer
+	PublicIP string   `json:"public_ip,omitempty"` // optional override for embedded relay advertised IPv4
+	Port     int      `json:"port,omitempty"`      // default 3478
+	RelayMin uint16   `json:"relay_min,omitempty"` // default 49160
+	RelayMax uint16   `json:"relay_max,omitempty"` // default 49179
+	Username string   `json:"username,omitempty"`  // long-term TURN username
+	Password string   `json:"password,omitempty"`  // long-term TURN password
+	Realm    string   `json:"realm,omitempty"`     // defaults to Host
+	TTL      int      `json:"ttl,omitempty"`       // default 86400
 }
 
 // TURNPayload matches the exact JSON shape expected by Saros 10R (a144) / Saros 20 (a288) / Qrevo firmware

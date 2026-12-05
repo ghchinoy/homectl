@@ -79,21 +79,21 @@ func (p MessageProtocol) String() string {
 type DataProtocol int
 
 const (
-	DPErrorCode           DataProtocol = 120
-	DPState               DataProtocol = 121
-	DPBattery             DataProtocol = 122
-	DPFanPower            DataProtocol = 123
-	DPWaterBoxMode        DataProtocol = 124
-	DPMainBrushWorkTime   DataProtocol = 125
-	DPSideBrushWorkTime   DataProtocol = 126
-	DPFilterWorkTime      DataProtocol = 127
-	DPAdditionalProps     DataProtocol = 128
-	DPTaskComplete        DataProtocol = 130
-	DPTaskCancelLowPower  DataProtocol = 131
-	DPTaskCancelInMotion  DataProtocol = 132
-	DPChargeStatus        DataProtocol = 133
-	DPDryingStatus        DataProtocol = 134
-	DPOfflineStatus       DataProtocol = 135
+	DPErrorCode          DataProtocol = 120
+	DPState              DataProtocol = 121
+	DPBattery            DataProtocol = 122
+	DPFanPower           DataProtocol = 123
+	DPWaterBoxMode       DataProtocol = 124
+	DPMainBrushWorkTime  DataProtocol = 125
+	DPSideBrushWorkTime  DataProtocol = 126
+	DPFilterWorkTime     DataProtocol = 127
+	DPAdditionalProps    DataProtocol = 128
+	DPTaskComplete       DataProtocol = 130
+	DPTaskCancelLowPower DataProtocol = 131
+	DPTaskCancelInMotion DataProtocol = 132
+	DPChargeStatus       DataProtocol = 133
+	DPDryingStatus       DataProtocol = 134
+	DPOfflineStatus      DataProtocol = 135
 )
 
 // Message is a decoded Roborock binary transport frame.

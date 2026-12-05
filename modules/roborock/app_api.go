@@ -33,17 +33,17 @@ type AppUserSession struct {
 // AppAPI provides optional Home Assistant (`python-roborock` Region: Manual) and LocalRock
 // REST compatibility (Hawk MAC verification, email+PIN login, home/device inventory).
 type AppAPI struct {
-	mu           sync.RWMutex
-	email        string
-	pin          string
-	apiURL       string
-	mqttURL      string
-	region       string
-	creds        *CredentialStore
-	telemetry    *TelemetryHub
-	keys         *KeyStore
-	sessions     map[string]AppUserSession // keyed by HawkID (rriot.u)
-	homeID       int64
+	mu        sync.RWMutex
+	email     string
+	pin       string
+	apiURL    string
+	mqttURL   string
+	region    string
+	creds     *CredentialStore
+	telemetry *TelemetryHub
+	keys      *KeyStore
+	sessions  map[string]AppUserSession // keyed by HawkID (rriot.u)
+	homeID    int64
 }
 
 // NewAppAPI creates a Home Assistant / LocalRock compatible REST handler attached to a Stack.

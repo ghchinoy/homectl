@@ -23,9 +23,9 @@ func (s *stubRecoverer) RecoverModulus(_ context.Context, _ []SignatureSample, _
 
 func TestCatalogLookupTargetFleet(t *testing.T) {
 	cases := []struct {
-		model     string
-		wantName  string
-		wantCam   CameraBootstrapMode
+		model    string
+		wantName string
+		wantCam  CameraBootstrapMode
 	}{
 		{"roborock.vacuum.a125", "Roborock Q5 Max+", CameraBootstrapBoth},
 		{"a144", "Roborock Saros 10R", CameraBootstrapCountryDomain},

@@ -395,24 +395,24 @@ func (ks *KeyStore) WaitRecoveries() {
 
 // DeviceCredential persists per-vacuum runtime identities, localKey, and MQTT auth state.
 type DeviceCredential struct {
-	DID              string `json:"did,omitempty"`
-	DUID             string `json:"duid,omitempty"`
-	Name             string `json:"name,omitempty"`
-	Model            string `json:"model,omitempty"`
-	ProductID        string `json:"product_id,omitempty"`
-	LocalKey         string `json:"localkey,omitempty"`
-	LocalKeySource   string `json:"local_key_source,omitempty"`
-	DeviceMQTTUser   string `json:"device_mqtt_usr,omitempty"`
-	DeviceMQTTPass   string `json:"device_mqtt_pass,omitempty"`
-	DeviceMQTTTopic  string `json:"device_mqtt_topic,omitempty"`
-	FirmwareVersion  string `json:"fv,omitempty"`
-	SerialNumber     string `json:"sn,omitempty"`
-	FeatureSet       string `json:"feature_set,omitempty"`
-	NewFeatureSet    string `json:"new_feature_set,omitempty"`
-	LastNCAt         string `json:"last_nc_at,omitempty"`
-	LastMQTTAt       string `json:"last_mqtt_at,omitempty"`
-	LastIP           string `json:"last_ip,omitempty"`
-	UpdatedAt        string `json:"updated_at,omitempty"`
+	DID             string `json:"did,omitempty"`
+	DUID            string `json:"duid,omitempty"`
+	Name            string `json:"name,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ProductID       string `json:"product_id,omitempty"`
+	LocalKey        string `json:"localkey,omitempty"`
+	LocalKeySource  string `json:"local_key_source,omitempty"`
+	DeviceMQTTUser  string `json:"device_mqtt_usr,omitempty"`
+	DeviceMQTTPass  string `json:"device_mqtt_pass,omitempty"`
+	DeviceMQTTTopic string `json:"device_mqtt_topic,omitempty"`
+	FirmwareVersion string `json:"fv,omitempty"`
+	SerialNumber    string `json:"sn,omitempty"`
+	FeatureSet      string `json:"feature_set,omitempty"`
+	NewFeatureSet   string `json:"new_feature_set,omitempty"`
+	LastNCAt        string `json:"last_nc_at,omitempty"`
+	LastMQTTAt      string `json:"last_mqtt_at,omitempty"`
+	LastIP          string `json:"last_ip,omitempty"`
+	UpdatedAt       string `json:"updated_at,omitempty"`
 }
 
 type credentialsFile struct {

@@ -386,14 +386,14 @@ func rsaDecryptBlocksPKCS1v15(payload []byte, priv *rsa.PrivateKey) ([]byte, err
 
 // PreflightResult summarizes DNS, TLS, HTTPS, MQTT, and optional camera bootstrap checks.
 type PreflightResult struct {
-	OK               bool     `json:"ok"`
-	APIBaseURL       string   `json:"api_base_url"`
-	TokenR           string   `json:"token_r"`
-	MQTTAddr         string   `json:"mqtt_addr"`
-	TURNMode         string   `json:"turn_mode,omitempty"`
-	TURNRunning      bool     `json:"turn_running,omitempty"`
-	Checks           []string `json:"checks"`
-	Errors           []string `json:"errors,omitempty"`
+	OK          bool     `json:"ok"`
+	APIBaseURL  string   `json:"api_base_url"`
+	TokenR      string   `json:"token_r"`
+	MQTTAddr    string   `json:"mqtt_addr"`
+	TURNMode    string   `json:"turn_mode,omitempty"`
+	TURNRunning bool     `json:"turn_running,omitempty"`
+	Checks      []string `json:"checks"`
+	Errors      []string `json:"errors,omitempty"`
 }
 
 // Preflight verifies DNS resolution, TLS certificate trust, /admin/api/status reachability,

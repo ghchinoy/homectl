@@ -29,16 +29,16 @@ var (
 
 // HTTPServerConfig configures the local Roborock HTTPS bootstrap & firmware API server.
 type HTTPServerConfig struct {
-	BindHost          string
-	Port              int
-	AdvertisedHost    string // stack_fqdn, e.g. "api-r.example.com"
-	AdvertisedPort    int    // optional override when behind reverse proxy (defaults to Port)
-	AdvertisedMQTT    string // e.g. "api-r.example.com"
-	AdvertisedMQTTPort int   // e.g. 8881
-	Region            string // "us", "eu", "cn", "ru"
-	Timezone          string // IANA timezone, e.g. "America/Denver"
-	AllowLegacyTLS    bool
-	DisableTLS        bool // true only when external proxy terminates TLS or in plaintext unit tests
+	BindHost           string
+	Port               int
+	AdvertisedHost     string // stack_fqdn, e.g. "api-r.example.com"
+	AdvertisedPort     int    // optional override when behind reverse proxy (defaults to Port)
+	AdvertisedMQTT     string // e.g. "api-r.example.com"
+	AdvertisedMQTTPort int    // e.g. 8881
+	Region             string // "us", "eu", "cn", "ru"
+	Timezone           string // IANA timezone, e.g. "America/Denver"
+	AllowLegacyTLS     bool
+	DisableTLS         bool // true only when external proxy terminates TLS or in plaintext unit tests
 }
 
 // HTTPServer implements the local Roborock HTTPS bootstrap, rrcheck, device_info, and TURN endpoints.

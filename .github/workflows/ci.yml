@@ -38,10 +38,10 @@ jobs:
           fi
 
       - name: Run go vet across workspace modules
-        run: go vet ./... ./modules/core/... ./modules/sonos/...
+        run: go vet ./... ./modules/core/... ./modules/sonos/... ./modules/roborock/...
 
       - name: Run Go race test suite across workspace modules
-        run: go test -race ./... ./modules/core/... ./modules/sonos/...
+        run: go test -race ./... ./modules/core/... ./modules/sonos/... ./modules/roborock/...
 
       - name: Verify skill bundle synchronization
         run: make check-skills
@@ -53,6 +53,7 @@ jobs:
         run: |
           go run golang.org/x/vuln/cmd/govulncheck@latest ./...
           (cd modules/sonos && go run golang.org/x/vuln/cmd/govulncheck@latest ./...)
+          (cd modules/roborock && go run golang.org/x/vuln/cmd/govulncheck@latest ./...)
 
   node:
     name: Web UI & Docs Audit and Build
