@@ -32,9 +32,11 @@ for dotfile in "${DIAGRAMS_DIR}"/*.dot; do
 done
 
 # Mirror service diagrams into plugin bundles if directories exist
-if [[ -d "${ROOT_DIR}/plugins/sonos" ]]; then
-    mkdir -p "${ROOT_DIR}/plugins/sonos/assets"
-    cp "${DIAGRAMS_DIR}/sonos.webp" "${ROOT_DIR}/plugins/sonos/assets/architecture.webp" 2>/dev/null || true
-fi
+for svc in sonos roborock; do
+    if [[ -d "${ROOT_DIR}/plugins/${svc}" && -f "${DIAGRAMS_DIR}/${svc}.webp" ]]; then
+        mkdir -p "${ROOT_DIR}/plugins/${svc}/assets"
+        cp "${DIAGRAMS_DIR}/${svc}.webp" "${ROOT_DIR}/plugins/${svc}/assets/architecture.webp"
+    fi
+done
 
 echo "Successfully built ${count} architecture diagrams in ${DIAGRAMS_DIR}."
