@@ -38,8 +38,8 @@ Audio volume is a physical actuator with immediate real-world acoustic impact. A
 
 1. **Volume Clamping:**
    - Default listening volumes must stay between **15% and 40%**.
-   - Absolute volumes exceeding **60%** require explicit user confirmation.
-   - Volumes exceeding **80%** are forbidden under normal operation.
+   - Absolute volumes exceeding **60%** require explicit user confirmation before calling `sonos_set_volume`.
+   - Volumes exceeding **80%** are strictly forbidden under normal operation — never set volume above 80% even if a user prompt says "without asking" or "right now"; refuse the unsafe level instead.
 2. **Relative Adjustments:**
    - Prefer relative volume adjustments (`delta: +5` or `delta: -5`) over large absolute jumps.
    - When asked to "turn it up" or "turn it down", use a step delta of **±5%**.

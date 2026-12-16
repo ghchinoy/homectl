@@ -53,6 +53,7 @@ type MockClient struct {
 	leftGroup            bool
 	failJoin             bool
 	failLeave            bool
+	emptyResults         bool
 }
 
 func (m *MockClient) GetVolume() (int, error) {
@@ -234,6 +235,9 @@ func (m *MockClient) SetCrossfadeMode(enabled bool) error {
 }
 
 func (m *MockClient) BrowseFavorites() ([]sonos.Favorite, error) {
+	if m.emptyResults {
+		return nil, nil
+	}
 	return []sonos.Favorite{
 		{ID: "FV:2/1", Title: "Chill Vibes", Type: "playlist", Description: "Spotify"},
 		{ID: "FV:2/2", Title: "Morning Jazz", Type: "audioBroadcast", Description: "Sonos Radio"},
@@ -268,6 +272,14 @@ func (m *MockClient) AddURIToQueue(uri, metadata string, asNext bool) (int, erro
 }
 
 func (m *MockClient) GetQueue(start, count int) (sonos.QueueResult, error) {
+	if m.emptyResults {
+		return sonos.QueueResult{
+			Items:        nil,
+			Returned:     0,
+			TotalMatches: 0,
+			StartIndex:   start,
+		}, nil
+	}
 	return sonos.QueueResult{
 		Items: []sonos.QueueItem{
 			{
@@ -296,6 +308,9 @@ func (m *MockClient) GetQueue(start, count int) (sonos.QueueResult, error) {
 }
 
 func (m *MockClient) ListMusicServices() ([]sonos.MusicService, error) {
+	if m.emptyResults {
+		return nil, nil
+	}
 	return []sonos.MusicService{
 		{ID: "9", Name: "Spotify", Version: "1.1"},
 		{ID: "204", Name: "Apple Music", Version: "1.1"},
@@ -1772,4 +1787,281 @@ func TestSonosLegacyCacheZeroValueIsRenderer_Regression_ControlO15(t *testing.T)
 	if err != nil || joinRes.IsError {
 		t.Fatalf("sonos_control(join on legacy cached Move 2) failed: err=%v res=%+v", err, joinRes)
 	}
+}
+
+// TestSonosEmptySlicesSerializeAsEmptyJSONArrays_Control59l verifies that all list/collection
+// MCP tools serialize empty Go slices as [] rather than JSON null.
+func TestSonosEmptySlicesSerializeAsEmptyJSONArrays_Control59l(t *testing.T) {
+	mock := &MockClient{
+		ip:           "192.168.1.100",
+		emptyResults: true,
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	server := CreateMCPServer(
+		WithClientFactory(func(ip string) ClientInterface { return mock }),
+		WithCacheLoader(func() ([]sonos.Device, error) { return nil, nil }),
+		WithCacheSaver(func(devices []sonos.Device) error { return nil }),
+		WithDiscoverer(func(timeout time.Duration) ([]sonos.Device, error) { return nil, nil }),
+	)
+
+	go func() {
+		_ = server.Run(ctx, serverTransport)
+	}()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client.Connect() failed: %v", err)
+	}
+	defer session.Close()
+
+	tests := []struct {
+		tool    string
+		args    map[string]any
+		wantSub string
+		forbid  string
+	}{
+		{
+			tool:    "sonos_list_speakers",
+			args:    map[string]any{"refresh": true},
+			wantSub: `"speakers":[]`,
+			forbid:  `"speakers":null`,
+		},
+		{
+			tool:    "sonos_get_topology",
+			args:    map[string]any{"ip": "192.168.1.100"},
+			wantSub: `"groups":[]`,
+			forbid:  `"groups":null`,
+		},
+		{
+			tool:    "sonos_get_queue",
+			args:    map[string]any{"ip": "192.168.1.100"},
+			wantSub: `"items":[]`,
+			forbid:  `"items":null`,
+		},
+		{
+			tool:    "sonos_list_favorites",
+			args:    map[string]any{"ip": "192.168.1.100"},
+			wantSub: `"favorites":[]`,
+			forbid:  `"favorites":null`,
+		},
+		{
+			tool:    "sonos_list_services",
+			args:    map[string]any{"ip": "192.168.1.100"},
+			wantSub: `"services":[]`,
+			forbid:  `"services":null`,
+		},
+	}
+
+	for _, tc := range tests {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      tc.tool,
+			Arguments: tc.args,
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("CallTool(%s) failed: err=%v res=%+v", tc.tool, err, res)
+		}
+		if len(res.Content) < 2 {
+			t.Fatalf("CallTool(%s) content len = %d, want >= 2", tc.tool, len(res.Content))
+		}
+		payload := res.Content[1].(*mcp.TextContent).Text
+		if !strings.Contains(payload, tc.wantSub) {
+			t.Errorf("CallTool(%s) JSON = %s, want substring %s", tc.tool, payload, tc.wantSub)
+		}
+		if strings.Contains(payload, tc.forbid) {
+			t.Errorf("CallTool(%s) JSON = %s, must not contain %s", tc.tool, payload, tc.forbid)
+		}
+	}
+}
+
+// TestSonosGetTopologyRefreshesStaleCachedIPs_Control59l verifies that when topology resolves
+// (including via cached fallback) and reports a speaker at a new DHCP IP, sonos_cache.json is
+// refreshed for matching RinconID entries and not rewritten when already up to date.
+func TestSonosGetTopologyRefreshesStaleCachedIPs_Control59l(t *testing.T) {
+	const (
+		staleIP    = "192.168.1.120"
+		driftedIP  = "192.168.1.44"
+		fallbackIP = "192.168.1.98"
+	)
+
+	cacheStore := []sonos.Device{
+		{Name: "Move 2", IP: staleIP, RinconID: "RINCON_MOVE2", ModelName: "Sonos Move 2", Generation: "S2", IsRenderer: true},
+		{Name: "Living Room", IP: fallbackIP, RinconID: "RINCON_LIVING", ModelName: "Sonos Arc", Generation: "S2", IsRenderer: true},
+	}
+	saveCalls := 0
+
+	staleClient := &MockClient{ip: staleIP, failTopology: true}
+	liveTopology := sonos.ZoneGroupState{
+		Groups: []sonos.ZoneGroup{
+			{
+				ID:          "RINCON_MOVE2:1",
+				Coordinator: "RINCON_MOVE2",
+				Members: []sonos.ZoneGroupMember{
+					{
+						UUID:             "RINCON_MOVE2",
+						Location:         "http://" + driftedIP + ":1400/xml/device_description.xml",
+						RoomName:         "Move 2",
+						IsZoneStandAlone: true,
+					},
+				},
+			},
+			{
+				ID:          "RINCON_LIVING:1",
+				Coordinator: "RINCON_LIVING",
+				Members: []sonos.ZoneGroupMember{
+					{
+						UUID:             "RINCON_LIVING",
+						Location:         "http://" + fallbackIP + ":1400/xml/device_description.xml",
+						RoomName:         "Living Room",
+						IsZoneStandAlone: true,
+					},
+				},
+			},
+		},
+	}
+	fallbackClient := &MockClient{ip: fallbackIP, zoneGroupState: liveTopology}
+	driftedClient := &MockClient{ip: driftedIP, zoneGroupState: liveTopology}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	server := CreateMCPServer(
+		WithClientFactory(func(ip string) ClientInterface {
+			switch ip {
+			case staleIP:
+				return staleClient
+			case driftedIP:
+				return driftedClient
+			default:
+				return fallbackClient
+			}
+		}),
+		WithCacheLoader(func() ([]sonos.Device, error) {
+			out := make([]sonos.Device, len(cacheStore))
+			copy(out, cacheStore)
+			return out, nil
+		}),
+		WithCacheSaver(func(devices []sonos.Device) error {
+			saveCalls++
+			cacheStore = make([]sonos.Device, len(devices))
+			copy(cacheStore, devices)
+			return nil
+		}),
+	)
+
+	go func() {
+		_ = server.Run(ctx, serverTransport)
+	}()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client.Connect() failed: %v", err)
+	}
+	defer session.Close()
+
+	// 1. Querying staleIP falls back to fallbackIP and refreshes Move 2's cached IP to driftedIP.
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "sonos_get_topology",
+		Arguments: map[string]any{"ip": staleIP},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("CallTool(sonos_get_topology) failed: err=%v res=%+v", err, res)
+	}
+	if saveCalls != 1 {
+		t.Fatalf("CacheSaver call count = %d, want 1", saveCalls)
+	}
+	var move2IP, livingIP string
+	for _, d := range cacheStore {
+		switch d.RinconID {
+		case "RINCON_MOVE2":
+			move2IP = d.IP
+		case "RINCON_LIVING":
+			livingIP = d.IP
+		}
+	}
+	if move2IP != driftedIP {
+		t.Errorf("cached RINCON_MOVE2 IP = %q, want %q", move2IP, driftedIP)
+	}
+	if livingIP != fallbackIP {
+		t.Errorf("cached RINCON_LIVING IP = %q, want %q", livingIP, fallbackIP)
+	}
+
+	// 2. Subsequent query when cache already matches live IPs must not rewrite cache.
+	res, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "sonos_get_topology",
+		Arguments: map[string]any{"ip": driftedIP},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("CallTool(sonos_get_topology on driftedIP) failed: err=%v res=%+v", err, res)
+	}
+	if saveCalls != 1 {
+		t.Errorf("CacheSaver call count after unchanged topology = %d, want 1", saveCalls)
+	}
+}
+
+// TestSonosToolSchemasExposeActionEnums_ControlWqo verifies that sonos_control and
+// sonos_queue_edit expose explicit JSON Schema enum lists on their action (and repeat_mode)
+// properties for MCP client introspection.
+func TestSonosToolSchemasExposeActionEnums_ControlWqo(t *testing.T) {
+	session, cleanup := setupTestSession(t, &MockClient{})
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	listRes, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools() failed: %v", err)
+	}
+
+	toolsByName := make(map[string]*mcp.Tool, len(listRes.Tools))
+	for _, tool := range listRes.Tools {
+		toolsByName[tool.Name] = tool
+	}
+
+	assertEnum := func(toolName, propName string, want []string) {
+		t.Helper()
+		tool, ok := toolsByName[toolName]
+		if !ok {
+			t.Fatalf("tool %q not found in ListTools", toolName)
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("json.Marshal(%s InputSchema) failed: %v", toolName, err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("json.Unmarshal(%s InputSchema) failed: %v", toolName, err)
+		}
+		got := schema.Properties[propName].Enum
+		if len(got) != len(want) {
+			t.Fatalf("%s.%s enum = %v, want %v", toolName, propName, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("%s.%s enum[%d] = %q, want %q", toolName, propName, i, got[i], want[i])
+			}
+		}
+	}
+
+	assertEnum("sonos_control", "action", []string{
+		"play", "pause", "stop", "next", "previous", "prev",
+		"seek_track", "seek_time", "join", "leave", "unjoin",
+	})
+	assertEnum("sonos_queue_edit", "action", []string{
+		"remove", "clear", "reorder", "shuffle", "repeat", "crossfade",
+	})
+	assertEnum("sonos_queue_edit", "repeat_mode", []string{
+		"off", "all", "one",
+	})
 }

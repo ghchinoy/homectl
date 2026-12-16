@@ -17,6 +17,7 @@ import (
 	"github.com/ghchinoy/homectl/modules/roborock"
 	"github.com/ghchinoy/homectl/pkg/config"
 	"github.com/ghchinoy/homectl/pkg/version"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -90,14 +91,14 @@ type DeviceIDParams struct {
 }
 
 type StatusResult struct {
-	ID          string          `json:"id"`
-	Status      json.RawMessage `json:"status,omitempty"`
-	Consumables json.RawMessage `json:"consumables,omitempty"`
+	ID          string `json:"id"`
+	Status      any    `json:"status,omitempty"`
+	Consumables any    `json:"consumables,omitempty"`
 }
 
 type RoomsResult struct {
-	ID    string          `json:"id"`
-	Rooms json.RawMessage `json:"rooms,omitempty"`
+	ID    string `json:"id"`
+	Rooms any    `json:"rooms,omitempty"`
 }
 
 type TelemetryParams struct {
@@ -121,11 +122,11 @@ type ControlParams struct {
 }
 
 type ControlResult struct {
-	OK     bool            `json:"ok"`
-	DryRun bool            `json:"dry_run,omitempty"`
-	ID     string          `json:"id"`
-	Action string          `json:"action"`
-	Result json.RawMessage `json:"result,omitempty"`
+	OK     bool   `json:"ok"`
+	DryRun bool   `json:"dry_run,omitempty"`
+	ID     string `json:"id"`
+	Action string `json:"action"`
+	Result any    `json:"result,omitempty"`
 }
 
 type CameraInfoParams struct {
@@ -194,6 +195,14 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 		Version: version.Version,
 	}, nil)
 
+	boolPtr := func(b bool) *bool { return &b }
+	controlSchema, _ := jsonschema.For[ControlParams](nil)
+	if controlSchema != nil && controlSchema.Properties["action"] != nil {
+		controlSchema.Properties["action"].Enum = []any{
+			"start", "pause", "stop", "dock", "find", "clean_rooms", "fan_power", "water_mode", "request_map",
+		}
+	}
+
 	lanFleet := func() (*roborock.LANFleet, bool) {
 		store, err := roborock.NewCloudDeviceStore(cfg.Storage)
 		if err != nil || len(store.Devices()) == 0 {
@@ -205,6 +214,7 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "roborock_list_devices",
 		Description: "List all Roborock vacuums (via local server or direct LAN local_key mode) with online state, battery, cleaning state, and firmware version.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ ListDevicesParams) (*mcp.CallToolResult, ListDevicesResult, error) {
 		var out ListDevicesResult
 		if err := getJSON(ctx, cfg.HTTPClient, cfg.ControlURL+"/api/roborock/devices", &out); err != nil {
@@ -227,6 +237,7 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "roborock_get_status",
 		Description: "Query live RPC status (battery, state, error code, fan power, dock/mop mode) and consumable wear times from a connected Roborock vacuum.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, p DeviceIDParams) (*mcp.CallToolResult, StatusResult, error) {
 		if strings.TrimSpace(p.ID) == "" {
 			return nil, StatusResult{}, fmt.Errorf("id is required")
@@ -251,6 +262,7 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "roborock_get_telemetry",
 		Description: "Return recent decoded MQTT telemetry, RPC request/response traces, OTA firmware reports, and onboarding key-recovery events.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, p TelemetryParams) (*mcp.CallToolResult, TelemetryResult, error) {
 		limit := p.Limit
 		if limit <= 0 {
@@ -276,6 +288,8 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "roborock_control",
 		Description: "Control a Roborock vacuum (start, pause, stop, dock, find, clean_rooms, fan_power, water_mode, request_map). Supports dry_run simulation.",
+		InputSchema: controlSchema,
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, p ControlParams) (*mcp.CallToolResult, ControlResult, error) {
 		if strings.TrimSpace(p.ID) == "" || strings.TrimSpace(p.Action) == "" {
 			return nil, ControlResult{}, fmt.Errorf("id and action are required")
@@ -298,7 +312,11 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 			if lanErr != nil {
 				return nil, ControlResult{}, lanErr
 			}
-			return nil, ControlResult{OK: true, ID: p.ID, Action: p.Action, Result: res.Result}, nil
+			var decoded any
+			if len(res.Result) > 0 {
+				_ = json.Unmarshal(res.Result, &decoded)
+			}
+			return nil, ControlResult{OK: true, ID: p.ID, Action: p.Action, Result: decoded}, nil
 		}
 		return nil, out, nil
 	})
@@ -306,6 +324,7 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "roborock_get_rooms",
 		Description: "Fetch the segment/room ID mapping from a connected Roborock vacuum for targeted room cleaning.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, p DeviceIDParams) (*mcp.CallToolResult, RoomsResult, error) {
 		if strings.TrimSpace(p.ID) == "" {
 			return nil, RoomsResult{}, fmt.Errorf("id is required")
@@ -321,8 +340,7 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 			if lanErr != nil {
 				return nil, RoomsResult{}, lanErr
 			}
-			raw, _ := json.Marshal(entries)
-			out = RoomsResult{ID: p.ID, Rooms: raw}
+			out = RoomsResult{ID: p.ID, Rooms: entries}
 		}
 		return nil, out, nil
 	})
@@ -330,6 +348,7 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "roborock_camera_info",
 		Description: "Inspect WebRTC TURN/STUN relay status and 15-character camera bootstrap diagnostics for camera-capable vacuums (e.g. Saros 10R a144, Saros 20 a288).",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, p CameraInfoParams) (*mcp.CallToolResult, CameraInfoResult, error) {
 		u := cfg.ControlURL + "/api/roborock/camera"
 		if strings.TrimSpace(p.ID) != "" {

@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/ghchinoy/homectl/modules/sonos"
 	"github.com/ghchinoy/homectl/pkg/config"
 	"github.com/ghchinoy/homectl/pkg/version"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -111,13 +113,23 @@ func WithDiscoverer(d Discoverer) ServerOption {
 }
 
 func defaultServerConfig() ServerConfig {
+	discoverer := sonos.Discover
+	if strings.TrimSpace(os.Getenv("HOMECTL_SONOS_DISABLE_DISCOVERY")) == "1" {
+		discoverer = func(timeout time.Duration) ([]sonos.Device, error) {
+			cached, err := sonos.LoadCache()
+			if err != nil {
+				return []sonos.Device{}, nil
+			}
+			return cached, nil
+		}
+	}
 	return ServerConfig{
 		ClientFactory: func(ip string) ClientInterface {
 			return sonos.NewClient(ip)
 		},
 		CacheLoader: sonos.LoadCache,
 		CacheSaver:  sonos.SaveCache,
-		Discoverer:  sonos.Discover,
+		Discoverer:  discoverer,
 	}
 }
 
@@ -273,9 +285,15 @@ type TopologyResult struct {
 	Groups []TopologyGroup `json:"groups"`
 }
 
-// locationToIP extracts the host portion from a Sonos device Location URL
-// (e.g. "http://192.168.1.100:1400/xml/device_description.xml" -> "192.168.1.100").
+// locationToIP extracts the host (preserving non-1400 ports for local mocks/proxies)
+// from a Sonos device Location URL (e.g. "http://192.168.1.100:1400/xml/device_description.xml" -> "192.168.1.100").
 func locationToIP(loc string) string {
+	if u, err := url.Parse(loc); err == nil && u.Hostname() != "" {
+		if u.Port() != "" && u.Port() != "1400" {
+			return u.Host
+		}
+		return u.Hostname()
+	}
 	loc = strings.TrimPrefix(loc, "http://")
 	loc = strings.TrimPrefix(loc, "https://")
 	if idx := strings.Index(loc, ":"); idx != -1 {
@@ -311,6 +329,64 @@ func checkRenderer(cfg ServerConfig, ip string) error {
 		return fmt.Errorf("device %q (%s) is a non-rendering device and does not support audio playback", ip, d.ModelName)
 	}
 	return nil
+}
+
+// schemaWithEnums infers the JSON Schema for parameter struct T and attaches explicit
+// enum value lists to the specified property names so MCP clients can introspect allowed values.
+func schemaWithEnums[T any](enums map[string][]any) *jsonschema.Schema {
+	s, err := jsonschema.For[T](nil)
+	if err != nil {
+		return nil
+	}
+	for prop, vals := range enums {
+		if ps, ok := s.Properties[prop]; ok && ps != nil {
+			ps.Enum = vals
+		}
+	}
+	return s
+}
+
+// refreshCachedIPsFromTopology updates stale IP addresses in sonos_cache.json for any
+// cached devices whose RinconID matches a live member in the resolved zone group topology.
+// This prevents repeated fallback timeouts after DHCP leases change.
+func refreshCachedIPsFromTopology(cfg ServerConfig, groups []TopologyGroup) int {
+	if cfg.CacheLoader == nil || cfg.CacheSaver == nil || len(groups) == 0 {
+		return 0
+	}
+	liveIPByRincon := make(map[string]string)
+	for _, g := range groups {
+		for _, m := range g.Members {
+			uuid := strings.ToUpper(strings.TrimSpace(m.UUID))
+			ip := strings.TrimSpace(m.IP)
+			if uuid != "" && ip != "" {
+				liveIPByRincon[uuid] = ip
+			}
+		}
+	}
+	if len(liveIPByRincon) == 0 {
+		return 0
+	}
+
+	cached, err := cfg.CacheLoader()
+	if err != nil || len(cached) == 0 {
+		return 0
+	}
+
+	updated := 0
+	for i := range cached {
+		uuid := strings.ToUpper(strings.TrimSpace(cached[i].RinconID))
+		if uuid == "" {
+			continue
+		}
+		if liveIP, ok := liveIPByRincon[uuid]; ok && liveIP != cached[i].IP {
+			cached[i].IP = liveIP
+			updated++
+		}
+	}
+	if updated > 0 {
+		_ = cfg.CacheSaver(cached)
+	}
+	return updated
 }
 
 // CreateMCPServer constructs and registers all Sonos tools on an MCP server.
@@ -350,6 +426,10 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 			if len(speakers) > 0 {
 				_ = cfg.CacheSaver(speakers)
 			}
+		}
+
+		if speakers == nil {
+			speakers = []sonos.Device{}
 		}
 
 		res := ListSpeakersResult{
@@ -496,11 +576,14 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 			return nil, nil, fmt.Errorf("failed to read zone group state from %s (and cached fallbacks): %w", args.IP, err)
 		}
 
-		result := TopologyResult{}
+		result := TopologyResult{
+			Groups: []TopologyGroup{},
+		}
 		for _, g := range state.Groups {
 			group := TopologyGroup{
 				ID:          g.ID,
 				Coordinator: g.Coordinator,
+				Members:     []TopologyMember{},
 			}
 			for _, m := range g.Members {
 				group.Members = append(group.Members, TopologyMember{
@@ -516,6 +599,9 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 			result.Groups = append(result.Groups, group)
 		}
 		result.Count = len(result.Groups)
+
+		// Persist any DHCP IP updates discovered in the live household topology.
+		refreshCachedIPsFromTopology(cfg, result.Groups)
 
 		jsonData, err := json.Marshal(result)
 		if err != nil {
@@ -538,6 +624,9 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "sonos_control",
 		Description: "Controls playback and grouping on a Sonos speaker: 'play', 'pause', 'stop', 'next', 'previous', 'seek_track' (jump to track number), 'seek_time' (seek offset), 'join' (join group of target speaker), 'leave' / 'unjoin' (ungroup into standalone).",
+		InputSchema: schemaWithEnums[ControlParams](map[string][]any{
+			"action": {"play", "pause", "stop", "next", "previous", "prev", "seek_track", "seek_time", "join", "leave", "unjoin"},
+		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args ControlParams) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.IP) == "" {
@@ -638,7 +727,7 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	// Tool 5: sonos_set_volume (Mutating)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "sonos_set_volume",
-		Description: "Sets the volume of a Sonos speaker (0-100) or applies a relative delta (e.g. +5, -10).",
+		Description: "Sets the volume of a Sonos speaker (0-100) or applies a relative delta (e.g. +5, -10). Safety: require explicit user confirmation above 60; never exceed 80 under normal operation.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(false)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args SetVolumeParams) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.IP) == "" {
@@ -689,6 +778,10 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 		favs, err := client.BrowseFavorites()
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to browse favorites on %s: %w", args.IP, err)
+		}
+
+		if favs == nil {
+			favs = []sonos.Favorite{}
 		}
 
 		res := ListFavoritesResult{
@@ -834,6 +927,10 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 			defPtr = &defSvc
 		}
 
+		if services == nil {
+			services = []sonos.MusicService{}
+		}
+
 		res := ListServicesResult{
 			Count:    len(services),
 			Default:  defPtr,
@@ -873,6 +970,9 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to get queue on %s: %w", args.IP, err)
 		}
+		if res.Items == nil {
+			res.Items = []sonos.QueueItem{}
+		}
 
 		jsonData, err := json.Marshal(res)
 		if err != nil {
@@ -893,6 +993,10 @@ func CreateMCPServer(opts ...ServerOption) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "sonos_queue_edit",
 		Description: "Edits the local playback queue on a Sonos speaker: 'remove' (delete track range), 'clear' (wipe entire queue), 'reorder' (move track range or bump to play next), and queue playback settings: 'shuffle' (enable/disable), 'repeat' (mode 'off'|'all'|'one'), 'crossfade' (enable/disable).",
+		InputSchema: schemaWithEnums[QueueEditParams](map[string][]any{
+			"action":      {"remove", "clear", "reorder", "shuffle", "repeat", "crossfade"},
+			"repeat_mode": {"off", "all", "one"},
+		}),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args QueueEditParams) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.IP) == "" {

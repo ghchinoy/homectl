@@ -669,10 +669,13 @@ func (c *Client) GetCoordinatorIP() (string, error) {
 		if isMember {
 			for _, m := range g.Members {
 				if m.UUID == g.Coordinator {
-					loc := m.Location
-					if strings.HasPrefix(loc, "http://") {
-						loc = loc[7:]
+					if u, err := url.Parse(m.Location); err == nil && u.Hostname() != "" {
+						if u.Port() != "" && u.Port() != "1400" {
+							return u.Host, nil
+						}
+						return u.Hostname(), nil
 					}
+					loc := strings.TrimPrefix(m.Location, "http://")
 					if idx := strings.Index(loc, ":"); idx != -1 {
 						return loc[:idx], nil
 					}
@@ -2106,6 +2109,9 @@ func (c *Client) GetQueue(start, count int) (QueueResult, error) {
 	}
 
 	items := ParseQueueItems(resultXML, start)
+	if items == nil {
+		items = []QueueItem{}
+	}
 	returned := len(items)
 	if resp.NumberReturned > 0 && resp.NumberReturned < returned {
 		returned = resp.NumberReturned

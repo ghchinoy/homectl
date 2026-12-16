@@ -1,4 +1,4 @@
-.PHONY: all build build-gmp build-linux-amd64 build-ui test clean sync-skills check-skills bin-homectl bin-mcp-sonos bin-mcp-roborock bin-sync-skills install-mcp diagrams
+.PHONY: all build build-gmp build-linux-amd64 build-ui test test-mcp-e2e test-mcp-genkit eval-mcp clean sync-skills check-skills bin-homectl bin-mcp-sonos bin-mcp-roborock bin-sync-skills install-mcp diagrams
 
 BIN_DIR := ./bin
 
@@ -60,9 +60,21 @@ sync-skills:
 check-skills:
 	go run ./cmd/sync-skills --check
 
-# Run race-enabled test suites across the workspace and modules
+# Run race-enabled test suites across the workspace and modules (includes Layer 1 tests/mcpe2e)
 test:
 	go test -race ./... ./modules/core/... ./modules/sonos/... ./modules/roborock/...
+
+# Run Layer 1 deterministic stdio subprocess E2E & SEP-2106 contract tests for MCP servers
+test-mcp-e2e:
+	go test -race -v ./tests/mcpe2e/...
+
+# Run Layer 2 offline Genkit Go SDK MCPHost test (no API key required)
+test-mcp-genkit:
+	cd evals/mcp && GOWORK=off go test -v -run TestGenkitMCPHostLoadsAndExercisesServers ./...
+
+# Run Layer 2 full Genkit Go SDK MCP agent & skill guardrail evals (requires GEMINI_API_KEY)
+eval-mcp:
+	cd evals/mcp && GOWORK=off go test -v ./...
 
 clean:
 	rm -rf $(BIN_DIR)
