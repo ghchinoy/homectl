@@ -11,6 +11,14 @@
       "skills": [
         "./plugins/sonos/skills/sonos-soundscape"
       ]
+    },
+    {
+      "name": "roborock",
+      "source": "./plugins/roborock",
+      "description": "Local-only Roborock vacuum fleet plugin: embedded HTTPS/MQTT/TURN server instrumentation, telemetry monitoring, room cleaning control, and WebRTC camera diagnostics.",
+      "skills": [
+        "./plugins/roborock/skills/roborock-fleet"
+      ]
     }
   ]
 }

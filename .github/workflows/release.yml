@@ -40,8 +40,8 @@ jobs:
       - name: Verify quality gates before packaging
         run: |
           make check-skills
-          go vet ./... ./modules/core/... ./modules/sonos/...
-          go test -race ./... ./modules/core/... ./modules/sonos/...
+          go vet ./... ./modules/core/... ./modules/sonos/... ./modules/roborock/...
+          go test -race ./... ./modules/core/... ./modules/sonos/... ./modules/roborock/...
 
       - name: Build production Web UI bundle for embedding
         working-directory: ui
@@ -71,6 +71,8 @@ jobs:
               go build -trimpath -tags embed_ui -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/homectl" .
             CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
               go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/homectl-mcp-sonos" ./cmd/mcp-sonos
+            CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+              go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE_DIR}/homectl-mcp-roborock" ./cmd/mcp-roborock
 
             cp LICENSE README.md CHANGELOG.md "${STAGE_DIR}/"
             tar -C release-stage -czf "release-dist/homectl_${VERSION}_${GOOS}_${GOARCH}.tar.gz" "homectl_${VERSION}_${GOOS}_${GOARCH}"

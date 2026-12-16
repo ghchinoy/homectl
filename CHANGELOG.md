@@ -8,6 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+_Native Go Roborock vertical (local server + direct LAN mode + MCP/skill/plugin), Lustrous Lit Web UI migration, Sonos & Roborock MCP schema hardening, and two-layer MCP stdio E2E + Genkit Go SDK eval suites._
+
+### Added
+- **Roborock Native Go Vertical (`modules/roborock`, `cmd/mcp-roborock`):** Full native Go port of `local_roborock_server` with embedded Mochi MQTT broker, Pion WebRTC TURN relay, Cloud v4 login, direct LAN (`:58866`/`:58867`) keep-official-app control, CLI subcommands, `mcp-roborock` stdio server, `roborock-fleet` skill, and Agent Plugin bundle ([control-mra]).
+- **Lustrous Lit Web UI (`@ghchinoy/lustrous-lit`):** Migrated Web UI dashboard to Lustrous components with boot loading spinner, sticky section jump navigation, and collapsible off-LAN Roborock card.
+- **Two-Layer MCP Test & Genkit Eval Suites:** Added Layer 1 deterministic stdio subprocess E2E and SEP-2106 contract/budget tests in `tests/mcpe2e/` (running in `make test` and CI) plus Layer 2 isolated Genkit Go SDK (`v1.15.0`) MCPHost and live Gemini skill-guardrail evals in `evals/mcp/` (`make test-mcp-genkit`, `make eval-mcp`) ([control-9c8]).
+- **MCP Schema Enums & Annotations:** Added explicit JSON Schema `enum` lists on `sonos_control.action`, `sonos_queue_edit.{action,repeat_mode}`, and `roborock_control.action`, plus `mcp.ToolAnnotations` across all 6 `mcp-roborock` tools ([control-wqo], [control-9c8]).
+- **Marketplace & Release Packaging:** Registered `plugins/roborock` in `.claude-plugin/marketplace.json`, included `./modules/roborock/...` in release verification gates, and added `homectl-mcp-roborock` to cross-compiled release archives.
+
+### Changed
+- **Sonos Acoustic Guardrail & Hermetic Test Isolation:** Strengthened `>60%`/`>80%` volume guardrails in `skills/sonos-soundscape/SKILL.md` and `sonos_set_volume` tool metadata, added `HOMECTL_SONOS_DISABLE_DISCOVERY=1` for hermetic tests/evals, and preserved non-1400 ports in Sonos topology location helpers.
+- **Architecture Diagrams:** Updated `scripts/build-diagrams.sh` to mirror both `sonos` and `roborock` architecture diagrams into plugin bundles and committed freshly built `.webp` assets.
+- **Security & CI Dependencies:** Resolved `@ghchinoy/lustrous-lit` lockfile resolution in CI and upgraded Go modules (including `github.com/pion/dtls/v3@v3.1.4`) to clear `govulncheck` findings.
+
+### Fixed
+- **Sonos MCP Empty Slices & DHCP IP Drift:** Serialized empty slices as `[]` instead of `null` across `sonos_list_speakers`, `sonos_get_topology`, `sonos_get_queue`, `sonos_list_favorites`, and `sonos_list_services`, and refreshed stale cached IPs in `sonos_cache.json` whenever topology resolves live member IPs ([control-59l]).
+- **Roborock MCP Output Schema Validation:** Switched `StatusResult`, `RoomsResult`, and `ControlResult` dynamic payload fields from `json.RawMessage` (`[]byte`) to `any` so `mcp-go-sdk` SEP-2106 output validation accepts JSON objects and arrays ([control-9c8]).
+- **Roborock Direct LAN Frames:** Appended CRC32 on payloadless HELLO frames and reused `LANFleet` cache in `homectl serve`.
+
+---
+
 ## [0.4.0] - 2026-11-14
 
 _Security hardening, agent-aware CLI & MCP parity, legacy Sonos cache self-healing, Agent Plugins v1.0.0 conformance, embedded Web UI, and SLSA-attested binary release automation._
@@ -126,6 +149,7 @@ _Major architectural release introducing disaggregated Go modules, standalone Ag
 - Master "All Lights" control in CLI and TUI ([control-45p]).
 - Lutron pairing scripts and certificate helpers ([control-unc]).
 
-[Unreleased]: https://github.com/ghchinoy/homectl/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/ghchinoy/homectl/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/ghchinoy/homectl/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ghchinoy/homectl/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ghchinoy/homectl/releases/tag/v0.3.0
