@@ -13,12 +13,16 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.42.11",
-    "astro": "^7.4.12",
-    "sharp": "^0.35.5",
-    "starlight-image-zoom": "^0.16.2"
+    "@astrojs/starlight": "^0.43.3",
+    "astro": "^7.5.2",
+    "sharp": "^0.35.6",
+    "starlight-image-zoom": "^0.16.3"
   },
   "devDependencies": {
     "typescript": "~5.9.3"
+  },
+  "overrides": {
+    "css-select": ">=7.0.0",
+    "css-what": ">=8.1.0"
   }
 }

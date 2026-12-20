@@ -1,6 +1,6 @@
 module github.com/ghchinoy/homectl/modules/sonos
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/ghchinoy/homectl/modules/core v0.0.0
@@ -10,7 +10,7 @@ require (
 require (
 	github.com/cenkalti/backoff v2.2.1+incompatible // indirect
 	github.com/miekg/dns v1.1.73 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
