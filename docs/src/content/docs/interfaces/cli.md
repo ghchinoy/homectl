@@ -34,12 +34,14 @@ homectl
 ├── ui               # Launch interactive Bubble Tea TUI
 ├── serve            # Start REST API server and embedded/static UI host
 ├── lutron           # Control Lutron Caséta / RA2 Select
-│   ├── list         # List devices, zones, and areas
+│   ├── list         # List devices, zones, areas, and named groups
 │   │   ├── devices
 │   │   ├── zones
-│   │   └── areas
+│   │   ├── areas
+│   │   └── groups
 │   └── set          # Set dimming levels
 │       ├── level
+│       ├── group
 │       └── all
 ├── sonos            # Control Sonos speakers (S1 & S2)
 │   ├── list         # List speakers with generation, transport, and volume

@@ -4,7 +4,25 @@ export interface LutronDevice {
   Nickname?: string;
   ModelNumber: string;
   DeviceType: string;
+  Priority?: boolean;
   LocalZones?: Array<{ href: string }>;
+}
+
+export interface LutronGroup {
+  id: string;
+  name: string;
+  zones: string[];
+  priority?: boolean;
+  level: number;
+  any_on: boolean;
+  on_count: number;
+  zone_levels: Record<string, number>;
+}
+
+export interface LutronGroupsResult {
+  count: number;
+  groups: LutronGroup[];
+  priority_zones: string[];
 }
 
 export interface SonosDevice {
@@ -172,8 +190,10 @@ async function postJSON<T = unknown>(path: string, body: unknown, signal?: Abort
 export const homectlApi = {
   // Lutron
   getLutronDevices: () => getJSON<LutronDevice[]>('/lutron/devices'),
+  getLutronGroups: () => getJSON<LutronGroupsResult>('/lutron/groups'),
   getLutronStatus: () => getJSON<any[]>('/lutron/status'),
   setLutronLevel: (href: string, level: number) => postJSON('/lutron/set', { href, level }),
+  setLutronGroup: (id: string, level: number) => postJSON('/lutron/group', { id, level }),
   setAllLutronLevel: (level: number) => postJSON('/lutron/all', { level }),
 
   // Sonos

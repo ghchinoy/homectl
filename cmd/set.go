@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
+	"github.com/ghchinoy/homectl/pkg/config"
 	"github.com/spf13/cobra"
 )
 
@@ -129,8 +131,84 @@ var setAllCmd = &cobra.Command{
 	},
 }
 
+var setGroupCmd = &cobra.Command{
+	Use:   "group [group_id_or_name] [0-100]",
+	Short: "Set the dimming level for a configured Lutron light group",
+	Long:  `Sets the dimming level (0-100) for all member zones in a named Lutron light group configured in config.json. Supports --dry-run and --json.`,
+	Example: `  # Set the media-room group to 40%
+  homectl lutron set group media-room 40
+
+  # Preview turning off a light group as JSON without mutating state
+  homectl lutron set group media-room 0 --dry-run --json`,
+	Args: cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		groupKey := strings.TrimSpace(args[0])
+		level, err := strconv.ParseFloat(args[1], 64)
+		if err != nil {
+			return fmt.Errorf("invalid level %q: %w", args[1], err)
+		}
+		if level < 0 || level > 100 {
+			return fmt.Errorf("level must be between 0 and 100, got %.0f", level)
+		}
+
+		cfg := config.LoadConfig()
+		group, ok := cfg.FindLutronGroup(groupKey)
+		if !ok {
+			return fmt.Errorf("lutron group %q not found in config.json", groupKey)
+		}
+		if len(group.Zones) == 0 {
+			return fmt.Errorf("lutron group %q has no configured zones", group.ID)
+		}
+
+		if isDryRun(cmd) {
+			if isJSON(cmd) {
+				return json.NewEncoder(os.Stdout).Encode(DryRunResult{
+					DryRun:  true,
+					Command: "set group",
+					Planned: map[string]any{"id": group.ID, "name": group.Name, "zones": group.Zones, "level": level},
+					Message: fmt.Sprintf("[DRY-RUN] Would set group %q (%d zones) to %.0f%%", group.Name, len(group.Zones), level),
+				})
+			}
+			fmt.Printf("[DRY-RUN] Simulating: Would set group %q (%s) to %.0f%% (no changes made)\n", group.Name, strings.Join(group.Zones, ", "), level)
+			return nil
+		}
+
+		client, err := getClient(cmd)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+
+		if !isJSON(cmd) {
+			fmt.Printf("Setting group %q (%d zones) to %.0f%%...\n", group.Name, len(group.Zones), level)
+		}
+		var errs []string
+		for _, z := range group.Zones {
+			if err := client.SetLevel(z, level); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", z, err))
+			}
+		}
+		if len(errs) > 0 {
+			return fmt.Errorf("set group %q: %s", group.ID, strings.Join(errs, "; "))
+		}
+		if isJSON(cmd) {
+			return json.NewEncoder(os.Stdout).Encode(map[string]any{
+				"status": "ok",
+				"action": "set_group",
+				"id":     group.ID,
+				"name":   group.Name,
+				"zones":  group.Zones,
+				"level":  level,
+			})
+		}
+		fmt.Println("Success!")
+		return nil
+	},
+}
+
 func init() {
 	lutronCmd.AddCommand(setCmd)
 	setCmd.AddCommand(setLevelCmd)
 	setCmd.AddCommand(setAllCmd)
+	setCmd.AddCommand(setGroupCmd)
 }

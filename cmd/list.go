@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ghchinoy/homectl/pkg/config"
 	"github.com/spf13/cobra"
 )
 
@@ -181,9 +182,50 @@ var listDevicesCmd = &cobra.Command{
 	},
 }
 
+var listGroupsCmd = &cobra.Command{
+	Use:   "groups",
+	Short: "List configured named Lutron light groups",
+	Long:  `Lists all named Lutron lighting groups and priority zone tags configured in ~/.config/homectl/config.json.`,
+	Example: `  # List configured Lutron light groups
+  homectl lutron list groups
+
+  # Output configured groups as JSON
+  homectl lutron list groups --json`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cfg := config.LoadConfig()
+		groups := cfg.NormalizedLutronGroups()
+		prioZones := cfg.NormalizedLutronPriorityZones()
+
+		if isJSON(cmd) {
+			return json.NewEncoder(os.Stdout).Encode(map[string]any{
+				"count":          len(groups),
+				"groups":         groups,
+				"priority_zones": prioZones,
+			})
+		}
+
+		if len(groups) == 0 {
+			fmt.Println("No Lutron light groups configured in config.json (add \"lutron_groups\").")
+			return nil
+		}
+
+		fmt.Printf("%-20s %-25s %-10s %s\n", "ID", "NAME", "PRIORITY", "ZONES")
+		fmt.Println("--------------------------------------------------------------------------------")
+		for _, g := range groups {
+			prio := "-"
+			if g.Priority {
+				prio = "yes"
+			}
+			fmt.Printf("%-20s %-25s %-10s %s\n", g.ID, g.Name, prio, strings.Join(g.Zones, ", "))
+		}
+		return nil
+	},
+}
+
 func init() {
 	lutronCmd.AddCommand(listCmd)
 	listCmd.AddCommand(listAreasCmd)
 	listCmd.AddCommand(listZonesCmd)
 	listCmd.AddCommand(listDevicesCmd)
+	listCmd.AddCommand(listGroupsCmd)
 }

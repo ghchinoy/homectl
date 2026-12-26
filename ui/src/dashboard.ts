@@ -23,6 +23,7 @@ import { showSnack } from '@ghchinoy/lustrous-lit/components/lustrous-snackbar';
 import { homectlApi } from './api';
 import type {
   LutronDevice,
+  LutronGroup,
   SonosDevice,
   SonosStatus,
   Camera,
@@ -47,6 +48,8 @@ type SubsystemKey = 'lutron' | 'sonos' | 'cast' | 'cameras' | 'roborock';
 @customElement('homectl-dashboard')
 export class HomectlDashboard extends LustrousElement {
   @state() private lutronDevices: LutronDevice[] = [];
+  @state() private lutronGroups: LutronGroup[] = [];
+  @state() private lutronPriorityZones: string[] = [];
   @state() private lutronStatus: Record<string, number> = {};
   @state() private allLightsLevel = 0;
   @state() private sonosDevices: SonosDevice[] = [];
@@ -495,10 +498,14 @@ export class HomectlDashboard extends LustrousElement {
       roborock: true,
     };
 
-    const lutronTask = homectlApi
-      .getLutronDevices()
-      .then(async (devices) => {
-        this.lutronDevices = devices || [];
+    const lutronTask = Promise.all([
+      homectlApi.getLutronDevices(),
+      homectlApi.getLutronGroups().catch(() => ({ count: 0, groups: [], priority_zones: [] })),
+    ])
+      .then(async ([devices, groupRes]) => {
+        this.lutronDevices = Array.isArray(devices) ? devices : [];
+        this.lutronGroups = Array.isArray(groupRes.groups) ? groupRes.groups : [];
+        this.lutronPriorityZones = Array.isArray(groupRes.priority_zones) ? groupRes.priority_zones : [];
         this.markSubsystemDone('lutron');
         await this.fetchLutronStatus();
       })
@@ -565,16 +572,24 @@ export class HomectlDashboard extends LustrousElement {
 
   private async fetchLutronStatus() {
     try {
-      const lutron = await homectlApi.getLutronStatus();
-      if (!Array.isArray(lutron)) return;
-      const newLutronStatus: Record<string, number> = {};
-      lutron.forEach((s: { Zone?: { href?: string }; Level: number }) => {
-        const href = s.Zone?.href?.replace('/status', '');
-        if (href) {
-          newLutronStatus[href] = s.Level;
-        }
-      });
-      this.lutronStatus = newLutronStatus;
+      const [lutron, groupRes] = await Promise.all([
+        homectlApi.getLutronStatus(),
+        homectlApi.getLutronGroups().catch(() => null),
+      ]);
+      if (Array.isArray(lutron)) {
+        const newLutronStatus: Record<string, number> = {};
+        lutron.forEach((s: { Zone?: { href?: string }; Level: number }) => {
+          const href = s.Zone?.href?.replace('/status', '');
+          if (href) {
+            newLutronStatus[href] = s.Level;
+          }
+        });
+        this.lutronStatus = newLutronStatus;
+      }
+      if (groupRes) {
+        this.lutronGroups = Array.isArray(groupRes.groups) ? groupRes.groups : [];
+        this.lutronPriorityZones = Array.isArray(groupRes.priority_zones) ? groupRes.priority_zones : [];
+      }
     } catch (e) {
       console.warn('Lutron status error:', e);
     }
@@ -621,6 +636,32 @@ export class HomectlDashboard extends LustrousElement {
     } catch (e) {
       console.error('Failed to set level:', e);
       showSnack('Failed to update Lutron light level', { variant: 'error' });
+      await this.fetchLutronStatus();
+    }
+  }
+
+  async handleLutronGroupChange(group: LutronGroup, level: number) {
+    const nextStatus = { ...this.lutronStatus };
+    for (const z of group.zones) {
+      nextStatus[z] = level;
+    }
+    this.lutronStatus = nextStatus;
+    this.lutronGroups = this.lutronGroups.map((g) =>
+      g.id === group.id
+        ? {
+            ...g,
+            level,
+            any_on: level > 0,
+            on_count: level > 0 ? g.zones.length : 0,
+          }
+        : g,
+    );
+    try {
+      await homectlApi.setLutronGroup(group.id, level);
+      window.setTimeout(() => void this.fetchLutronStatus(), 750);
+    } catch (e) {
+      console.error('Failed to set group level:', e);
+      showSnack(`Failed to update ${group.name} group`, { variant: 'error' });
       await this.fetchLutronStatus();
     }
   }
@@ -809,7 +850,15 @@ export class HomectlDashboard extends LustrousElement {
   }
 
   protected override render() {
-    const lutronZones = this.lutronDevices.filter((d) => d.LocalZones && d.LocalZones.length > 0);
+    const prioritySet = new Set(this.lutronPriorityZones);
+    const lutronZones = this.lutronDevices
+      .filter((d) => d.LocalZones && d.LocalZones.length > 0)
+      .sort((a, b) => {
+        const aPrio = Boolean(a.Priority || prioritySet.has(a.LocalZones![0].href));
+        const bPrio = Boolean(b.Priority || prioritySet.has(b.LocalZones![0].href));
+        if (aPrio === bPrio) return 0;
+        return aPrio ? -1 : 1;
+      });
     const lanRoborocks = this.lanRoborockDevices;
     const offLanRoborocks = this.offLanRoborockDevices;
     const showRoborockSection = this.subsystemLoading.roborock || this.roborockDevices.length > 0;
@@ -955,13 +1004,29 @@ export class HomectlDashboard extends LustrousElement {
                               void this.handleAllLutronChange(e.detail.level)}
                           ></lutron-card>
 
+                          ${this.lutronGroups.map(
+                            (g) => html`
+                              <lutron-card
+                                .name=${g.name}
+                                .subtitle=${`${g.zones.length} ${g.zones.length === 1 ? 'light' : 'lights'} · ${g.on_count} on`}
+                                .level=${g.level}
+                                isGroup
+                                ?isPriority=${Boolean(g.priority)}
+                                @level-change=${(e: CustomEvent<{ level: number }>) =>
+                                  void this.handleLutronGroupChange(g, e.detail.level)}
+                              ></lutron-card>
+                            `,
+                          )}
+
                           ${lutronZones.map((d) => {
                             const href = d.LocalZones![0].href;
+                            const isPrio = Boolean(d.Priority || prioritySet.has(href));
                             return html`
                               <lutron-card
                                 .name=${d.Nickname || d.FullyQualifiedName || d.Name}
                                 .subtitle=${d.DeviceType}
                                 .level=${this.lutronStatus[href] ?? 0}
+                                ?isPriority=${isPrio}
                                 @level-change=${(e: CustomEvent<{ level: number }>) =>
                                   void this.handleLutronChange(href, e.detail.level)}
                               ></lutron-card>

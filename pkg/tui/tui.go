@@ -4,6 +4,8 @@ package tui
 import (
 	"fmt"
 	"io"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/list"
@@ -49,6 +51,10 @@ type item struct {
 	zoneHref    string
 	zoneName    string
 	isAll       bool
+	isGroup     bool
+	groupID     string
+	groupZones  []string
+	isPriority  bool
 	isArea      bool
 	level       float64
 	device      leap.Device
@@ -223,7 +229,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			itm := m.getCurrentItem()
 			if itm != nil {
 				i := itm.(item)
-				if !i.isAll {
+				if !i.isAll && !i.isGroup {
 					m.editing = true
 					m.textInput.SetValue(i.nickname)
 					if m.textInput.Value() == "" {
@@ -251,6 +257,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		count := 0
 		for idx, itm := range items {
 			i := itm.(item)
+			if i.isGroup && len(i.groupZones) > 0 {
+				var sum float64
+				for _, z := range i.groupZones {
+					sum += msg[z]
+				}
+				i.level = math.Round(sum / float64(len(i.groupZones)))
+				m.lightsList.SetItem(idx, i)
+				continue
+			}
 			if lvl, ok := msg[i.zoneHref]; ok {
 				i.level = lvl
 				m.lightsList.SetItem(idx, i)
@@ -546,6 +561,16 @@ func (m model) setLevel(level float64) tea.Cmd {
 		case modeLights:
 			if i.isAll {
 				err = m.leapClient.SetAllLevels(level)
+			} else if i.isGroup && len(i.groupZones) > 0 {
+				var errs []string
+				for _, z := range i.groupZones {
+					if zErr := m.leapClient.SetLevel(z, level); zErr != nil {
+						errs = append(errs, fmt.Sprintf("%s: %v", z, zErr))
+					}
+				}
+				if len(errs) > 0 {
+					err = fmt.Errorf("%s", strings.Join(errs, "; "))
+				}
 			} else if i.zoneHref != "" {
 				err = m.leapClient.SetLevel(i.zoneHref, level)
 			}
@@ -562,7 +587,7 @@ func (m model) setLevel(level float64) tea.Cmd {
 			return statusMsg(fmt.Sprintf("Error: %v", err))
 		}
 
-		if m.mode == modeAreas || (m.mode == modeLights && i.isAll) {
+		if m.mode == modeAreas || (m.mode == modeLights && (i.isAll || i.isGroup)) {
 			return m.refreshLights()()
 		}
 
@@ -834,22 +859,52 @@ func Start(leapClient *leap.Client) error {
 	}
 
 	// Lights Items
+	appCfg := config.LoadConfig()
+	prioSet := appCfg.LutronPriorityZoneSet()
 	lightItems := []list.Item{
 		item{title: "ALL LIGHTS", desc: "Master control", isAll: true},
 	}
+	for _, g := range appCfg.NormalizedLutronGroups() {
+		prefix := "[Group] "
+		if g.Priority {
+			prefix = "★ [Group] "
+		}
+		lightItems = append(lightItems, item{
+			title:      prefix + g.Name,
+			desc:       fmt.Sprintf("%d zones (%s)", len(g.Zones), strings.Join(g.Zones, ", ")),
+			isGroup:    true,
+			groupID:    g.ID,
+			groupZones: g.Zones,
+			isPriority: g.Priority,
+		})
+	}
+	var prioLights, stdLights []list.Item
 	for _, d := range devices {
 		if len(d.LocalZones) > 0 {
-			zHref := d.LocalZones[0].Href
-			lightItems = append(lightItems, item{
-				title:    d.Name,
-				desc:     fmt.Sprintf("%s (%s)", d.DeviceType, d.ModelNumber),
-				zoneHref: zHref,
-				zoneName: zoneNames[zHref],
-				device:   d,
-				nickname: nicknames[zHref],
-			})
+			zHref := config.NormalizeZoneHref(d.LocalZones[0].Href)
+			isPrio := prioSet[zHref]
+			title := d.Name
+			if isPrio {
+				title = "★ " + title
+			}
+			entry := item{
+				title:      title,
+				desc:       fmt.Sprintf("%s (%s)", d.DeviceType, d.ModelNumber),
+				zoneHref:   zHref,
+				zoneName:   zoneNames[zHref],
+				isPriority: isPrio,
+				device:     d,
+				nickname:   nicknames[zHref],
+			}
+			if isPrio {
+				prioLights = append(prioLights, entry)
+			} else {
+				stdLights = append(stdLights, entry)
+			}
 		}
 	}
+	lightItems = append(lightItems, prioLights...)
+	lightItems = append(lightItems, stdLights...)
 
 	// Music Items (loaded from cache, then discovered)
 	musicItems := []list.Item{}

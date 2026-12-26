@@ -44,16 +44,129 @@ type RoborockConfig struct {
 	TURN           RoborockTURNConfig          `json:"turn,omitempty"`
 }
 
+// LutronGroup defines a configurable named collection of Lutron lighting zones.
+type LutronGroup struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Zones    []string `json:"zones"`
+	Priority bool     `json:"priority,omitempty"`
+}
+
 // AppConfig represents the application configuration
 type AppConfig struct {
-	CallbackIP          string          `json:"callback_ip"`            // Manual override for GENA listener
-	CameraAuth          string          `json:"camera_auth"`            // global user:pass for cameras
-	LutronBridge        string          `json:"lutron_bridge"`          // Lutron Caseta / RA2 Select bridge IP address
-	SonosDefaultService string          `json:"sonos_default_service"`  // Default music service (e.g. Spotify, Apple Music)
-	APIHost             string          `json:"api_host,omitempty"`     // Host/IP address for API server to bind to (e.g. 127.0.0.1, 0.0.0.0, or Tailscale IP)
-	QolsysHost          string          `json:"qolsys_host,omitempty"`  // Qolsys IQ Panel IP address
-	QolsysToken         string          `json:"qolsys_token,omitempty"` // Qolsys IQ Panel 6-digit access token
-	Roborock            *RoborockConfig `json:"roborock,omitempty"`     // Local Roborock server & fleet configuration
+	CallbackIP          string          `json:"callback_ip"`                     // Manual override for GENA listener
+	CameraAuth          string          `json:"camera_auth"`                     // global user:pass for cameras
+	LutronBridge        string          `json:"lutron_bridge"`                   // Lutron Caseta / RA2 Select bridge IP address
+	LutronGroups        []LutronGroup   `json:"lutron_groups,omitempty"`         // Configurable named Lutron zone groups
+	LutronPriorityZones []string        `json:"lutron_priority_zones,omitempty"` // Ordered Lutron zone HREFs tagged as priority lights
+	SonosDefaultService string          `json:"sonos_default_service"`           // Default music service (e.g. Spotify, Apple Music)
+	APIHost             string          `json:"api_host,omitempty"`              // Host/IP address for API server to bind to (e.g. 127.0.0.1, 0.0.0.0, or Tailscale IP)
+	QolsysHost          string          `json:"qolsys_host,omitempty"`           // Qolsys IQ Panel IP address
+	QolsysToken         string          `json:"qolsys_token,omitempty"`          // Qolsys IQ Panel 6-digit access token
+	Roborock            *RoborockConfig `json:"roborock,omitempty"`              // Local Roborock server & fleet configuration
+}
+
+// NormalizeZoneHref canonicalizes a Lutron zone HREF (trimming whitespace and trailing "/status").
+func NormalizeZoneHref(raw string) string {
+	href := strings.TrimSpace(raw)
+	href = strings.TrimSuffix(href, "/status")
+	return href
+}
+
+func slugifyGroupID(name string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && b.Len() > 0 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+// NormalizedLutronGroups returns deduplicated, sanitized Lutron groups as a non-nil slice.
+func (c AppConfig) NormalizedLutronGroups() []LutronGroup {
+	out := make([]LutronGroup, 0, len(c.LutronGroups))
+	seenIDs := make(map[string]bool, len(c.LutronGroups))
+	for _, g := range c.LutronGroups {
+		name := strings.TrimSpace(g.Name)
+		id := strings.TrimSpace(g.ID)
+		if id == "" {
+			id = slugifyGroupID(name)
+		}
+		if name == "" {
+			name = id
+		}
+		if id == "" {
+			continue
+		}
+		key := strings.ToLower(id)
+		if seenIDs[key] {
+			continue
+		}
+		seenIDs[key] = true
+
+		zones := make([]string, 0, len(g.Zones))
+		seenZones := make(map[string]bool, len(g.Zones))
+		for _, z := range g.Zones {
+			norm := NormalizeZoneHref(z)
+			if norm == "" || seenZones[norm] {
+				continue
+			}
+			seenZones[norm] = true
+			zones = append(zones, norm)
+		}
+		out = append(out, LutronGroup{
+			ID:       id,
+			Name:     name,
+			Zones:    zones,
+			Priority: g.Priority,
+		})
+	}
+	return out
+}
+
+// FindLutronGroup locates a configured Lutron group by case-insensitive ID or Name.
+func (c AppConfig) FindLutronGroup(idOrName string) (LutronGroup, bool) {
+	needle := strings.TrimSpace(idOrName)
+	if needle == "" {
+		return LutronGroup{}, false
+	}
+	for _, g := range c.NormalizedLutronGroups() {
+		if strings.EqualFold(g.ID, needle) || strings.EqualFold(g.Name, needle) {
+			return g, true
+		}
+	}
+	return LutronGroup{}, false
+}
+
+// NormalizedLutronPriorityZones returns deduplicated priority zone HREFs in configured order.
+func (c AppConfig) NormalizedLutronPriorityZones() []string {
+	out := make([]string, 0, len(c.LutronPriorityZones))
+	seen := make(map[string]bool, len(c.LutronPriorityZones))
+	for _, z := range c.LutronPriorityZones {
+		norm := NormalizeZoneHref(z)
+		if norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		out = append(out, norm)
+	}
+	return out
+}
+
+// LutronPriorityZoneSet returns a lookup set of normalized priority zone HREFs.
+func (c AppConfig) LutronPriorityZoneSet() map[string]bool {
+	zones := c.NormalizedLutronPriorityZones()
+	set := make(map[string]bool, len(zones))
+	for _, z := range zones {
+		set[z] = true
+	}
+	return set
 }
 
 // ConfigDir returns the path to the configuration directory, honoring XDG_CONFIG_HOME

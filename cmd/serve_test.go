@@ -21,6 +21,7 @@ type mockLutronAPI struct {
 	statuses  []leap.ZoneStatus
 	lastHref  string
 	lastLevel float64
+	setCalls  map[string]float64
 	allLevel  float64
 }
 
@@ -35,6 +36,10 @@ func (m *mockLutronAPI) GetAllZoneStatuses() ([]leap.ZoneStatus, error) {
 func (m *mockLutronAPI) SetLevel(zoneHref string, level float64) error {
 	m.lastHref = zoneHref
 	m.lastLevel = level
+	if m.setCalls == nil {
+		m.setCalls = make(map[string]float64)
+	}
+	m.setCalls[zoneHref] = level
 	return nil
 }
 
@@ -259,6 +264,132 @@ func TestResolveUIHandler_EmbeddedFallbackAndDiskPrecedence(t *testing.T) {
 		_, source := resolveUIHandler(explicitDir, true, embedded)
 		if source == "embedded://ui/dist" {
 			t.Errorf("resolveUIHandler(explicitDir, flagChanged=true) source = %q, want explicit disk path", source)
+		}
+	})
+}
+
+func TestAPIMux_LutronGroupsAndPriorityTagging(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := config.EnsureDir(); err != nil {
+		t.Fatalf("config.EnsureDir() failed: %v", err)
+	}
+	cfgJSON := `{
+		"lutron_groups": [
+			{
+				"id": "media-room",
+				"name": "Media Room",
+				"zones": ["/zone/1", "/zone/2"],
+				"priority": true
+			}
+		],
+		"lutron_priority_zones": ["/zone/1"]
+	}`
+	if err := os.WriteFile(config.Path("config.json"), []byte(cfgJSON), 0644); err != nil {
+		t.Fatalf("os.WriteFile(config.json) failed: %v", err)
+	}
+
+	mockLutron := &mockLutronAPI{
+		devices: []leap.Device{
+			{Href: "/device/1", Name: "Main Dimmer", DeviceType: "WallDimmer", LocalZones: []leap.ZoneLink{{Href: "/zone/1"}}},
+			{Href: "/device/2", Name: "Sconce Dimmer", DeviceType: "WallDimmer", LocalZones: []leap.ZoneLink{{Href: "/zone/2"}}},
+		},
+		statuses: []leap.ZoneStatus{
+			{Href: "/zone/1/status", Level: 80},
+			{Href: "/zone/2/status", Level: 40},
+		},
+	}
+
+	mux := newAPIMux(mockLutron, t.TempDir(), false)
+
+	t.Run("devices_include_priority_tag", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/lutron/devices", nil)
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/lutron/devices status = %d, want 200", rec.Code)
+		}
+		var devs []struct {
+			Name     string `json:"Name"`
+			Priority bool   `json:"Priority"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &devs); err != nil {
+			t.Fatalf("json.Unmarshal(lutron/devices) failed: %v", err)
+		}
+		if len(devs) != 2 || !devs[0].Priority || devs[1].Priority {
+			t.Errorf("GET /api/lutron/devices priorities = %+v, want [true, false]", devs)
+		}
+	})
+
+	t.Run("get_groups_returns_aggregate_levels_and_priority_zones", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/lutron/groups", nil)
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/lutron/groups status = %d, want 200", rec.Code)
+		}
+		var body struct {
+			Count  int `json:"count"`
+			Groups []struct {
+				ID         string             `json:"id"`
+				Name       string             `json:"name"`
+				Zones      []string           `json:"zones"`
+				Priority   bool               `json:"priority"`
+				Level      float64            `json:"level"`
+				AnyOn      bool               `json:"any_on"`
+				OnCount    int                `json:"on_count"`
+				ZoneLevels map[string]float64 `json:"zone_levels"`
+			} `json:"groups"`
+			PriorityZones []string `json:"priority_zones"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("json.Unmarshal(lutron/groups) failed: %v", err)
+		}
+		if body.Count != 1 || len(body.Groups) != 1 {
+			t.Fatalf("GET /api/lutron/groups count = %d, want 1", body.Count)
+		}
+		g := body.Groups[0]
+		if g.ID != "media-room" || g.Level != 60 || !g.AnyOn || g.OnCount != 2 || !g.Priority {
+			t.Errorf("GET /api/lutron/groups[0] = %+v, want id=media-room level=60 any_on=true on_count=2 priority=true", g)
+		}
+		if len(body.PriorityZones) != 1 || body.PriorityZones[0] != "/zone/1" {
+			t.Errorf("GET /api/lutron/groups priority_zones = %v, want [/zone/1]", body.PriorityZones)
+		}
+	})
+
+	t.Run("post_group_sets_all_member_zones", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/lutron/group", strings.NewReader(`{"id":"media-room","level":35}`))
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/lutron/group status = %d body=%s, want 200", rec.Code, rec.Body.String())
+		}
+		if mockLutron.setCalls["/zone/1"] != 35 || mockLutron.setCalls["/zone/2"] != 35 {
+			t.Errorf("POST /api/lutron/group SetLevel calls = %v, want /zone/1=35 and /zone/2=35", mockLutron.setCalls)
+		}
+	})
+
+	t.Run("post_group_validation_and_origin_guards", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			body   string
+			origin string
+			want   int
+		}{
+			{name: "unknown_group", body: `{"id":"unknown","level":50}`, want: http.StatusNotFound},
+			{name: "missing_id", body: `{"id":"","level":50}`, want: http.StatusBadRequest},
+			{name: "level_out_of_range", body: `{"id":"media-room","level":120}`, want: http.StatusBadRequest},
+			{name: "cross_origin_blocked", body: `{"id":"media-room","level":50}`, origin: "https://evil.example", want: http.StatusForbidden},
+		}
+		for _, tc := range cases {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/lutron/group", strings.NewReader(tc.body))
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			mux.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("POST /api/lutron/group (%s) status = %d, want %d", tc.name, rec.Code, tc.want)
+			}
 		}
 	})
 }

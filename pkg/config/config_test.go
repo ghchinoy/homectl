@@ -74,3 +74,60 @@ func TestLoadConfigWithAPIHost(t *testing.T) {
 		t.Errorf("config.LoadConfig().CallbackIP = %q, want %q", cfg.CallbackIP, "192.168.1.100")
 	}
 }
+
+func TestLoadConfigLutronGroupsAndPriorityZones(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tempDir)
+
+	if err := EnsureDir(); err != nil {
+		t.Fatalf("EnsureDir(%q) failed: %v", tempDir, err)
+	}
+
+	configJSON := `{
+		"lutron_groups": [
+			{
+				"id": "media-room",
+				"name": "Media Room",
+				"zones": ["/zone/1", "/zone/2/status", "/zone/1"],
+				"priority": true
+			},
+			{
+				"name": "Living Area",
+				"zones": ["/zone/3", "/zone/4"]
+			}
+		],
+		"lutron_priority_zones": ["/zone/1", "/zone/5/status", "/zone/1"]
+	}`
+	if err := os.WriteFile(Path("config.json"), []byte(configJSON), 0644); err != nil {
+		t.Fatalf("os.WriteFile(config.json) failed: %v", err)
+	}
+
+	cfg := LoadConfig()
+	groups := cfg.NormalizedLutronGroups()
+	if len(groups) != 2 {
+		t.Fatalf("NormalizedLutronGroups() len = %d, want 2", len(groups))
+	}
+	if groups[0].ID != "media-room" || len(groups[0].Zones) != 2 || groups[0].Zones[1] != "/zone/2" || !groups[0].Priority {
+		t.Errorf("NormalizedLutronGroups()[0] = %+v, want id=media-room zones=[/zone/1 /zone/2] priority=true", groups[0])
+	}
+	if groups[1].ID != "living-area" {
+		t.Errorf("NormalizedLutronGroups()[1].ID = %q, want %q", groups[1].ID, "living-area")
+	}
+
+	found, ok := cfg.FindLutronGroup("MEDIA ROOM")
+	if !ok || found.ID != "media-room" {
+		t.Errorf("FindLutronGroup(%q) = (%+v, %v), want id=media-room", "MEDIA ROOM", found, ok)
+	}
+	if _, ok := cfg.FindLutronGroup("nonexistent"); ok {
+		t.Errorf("FindLutronGroup(%q) = true, want false", "nonexistent")
+	}
+
+	prio := cfg.NormalizedLutronPriorityZones()
+	if len(prio) != 2 || prio[0] != "/zone/1" || prio[1] != "/zone/5" {
+		t.Errorf("NormalizedLutronPriorityZones() = %v, want [/zone/1 /zone/5]", prio)
+	}
+	prioSet := cfg.LutronPriorityZoneSet()
+	if !prioSet["/zone/1"] || !prioSet["/zone/5"] || prioSet["/zone/3"] {
+		t.Errorf("LutronPriorityZoneSet() = %v, want /zone/1 and /zone/5 true", prioSet)
+	}
+}

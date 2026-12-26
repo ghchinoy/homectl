@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -270,17 +271,154 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 		}
 
 		nicknames := config.LoadNicknames()
-		for i, d := range devices {
+		prioSet := config.LoadConfig().LutronPriorityZoneSet()
+		type enrichedLutronDevice struct {
+			leap.Device
+			Priority bool `json:"Priority,omitempty"`
+		}
+		results := make([]enrichedLutronDevice, 0, len(devices))
+		for _, d := range devices {
+			isPrio := false
 			if len(d.LocalZones) > 0 {
-				if nick, ok := nicknames[d.LocalZones[0].Href]; ok {
-					devices[i].Nickname = nick
+				zHref := config.NormalizeZoneHref(d.LocalZones[0].Href)
+				if nick, ok := nicknames[zHref]; ok {
+					d.Nickname = nick
+				}
+				isPrio = prioSet[zHref]
+			}
+			results = append(results, enrichedLutronDevice{
+				Device:   d,
+				Priority: isPrio,
+			})
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(results)
+	})
+
+	mux.HandleFunc("/api/lutron/groups", func(w http.ResponseWriter, r *http.Request) {
+		cfg := config.LoadConfig()
+		groups := cfg.NormalizedLutronGroups()
+		prioZones := cfg.NormalizedLutronPriorityZones()
+
+		zoneLevels := make(map[string]float64)
+		if statuses, err := client.GetAllZoneStatuses(); err == nil {
+			for _, zs := range statuses {
+				href := config.NormalizeZoneHref(zs.Href)
+				if href != "" {
+					zoneLevels[href] = zs.Level
 				}
 			}
 		}
 
+		type lutronGroupStatus struct {
+			ID         string             `json:"id"`
+			Name       string             `json:"name"`
+			Zones      []string           `json:"zones"`
+			Priority   bool               `json:"priority,omitempty"`
+			Level      float64            `json:"level"`
+			AnyOn      bool               `json:"any_on"`
+			OnCount    int                `json:"on_count"`
+			ZoneLevels map[string]float64 `json:"zone_levels"`
+		}
+
+		results := make([]lutronGroupStatus, 0, len(groups))
+		for _, g := range groups {
+			memberLevels := make(map[string]float64, len(g.Zones))
+			var sum float64
+			onCount := 0
+			for _, z := range g.Zones {
+				lvl := zoneLevels[z]
+				memberLevels[z] = lvl
+				sum += lvl
+				if lvl > 0 {
+					onCount++
+				}
+			}
+			avg := 0.0
+			if len(g.Zones) > 0 {
+				avg = math.Round(sum / float64(len(g.Zones)))
+			}
+			results = append(results, lutronGroupStatus{
+				ID:         g.ID,
+				Name:       g.Name,
+				Zones:      g.Zones,
+				Priority:   g.Priority,
+				Level:      avg,
+				AnyOn:      onCount > 0,
+				OnCount:    onCount,
+				ZoneLevels: memberLevels,
+			})
+		}
+
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(devices)
+		json.NewEncoder(w).Encode(map[string]any{
+			"count":          len(results),
+			"groups":         results,
+			"priority_zones": prioZones,
+		})
 	})
+
+	mux.HandleFunc("/api/lutron/group", requireLocalOrigin(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			ID    string  `json:"id"`
+			Level float64 `json:"level"`
+		}
+		if !decodeJSONBody(w, r, &req) {
+			return
+		}
+		if strings.TrimSpace(req.ID) == "" {
+			http.Error(w, "group id is required", http.StatusBadRequest)
+			return
+		}
+		if req.Level < 0 || req.Level > 100 {
+			http.Error(w, "level must be between 0 and 100", http.StatusBadRequest)
+			return
+		}
+
+		cfg := config.LoadConfig()
+		group, ok := cfg.FindLutronGroup(req.ID)
+		if !ok {
+			http.Error(w, fmt.Sprintf("lutron group %q not found", req.ID), http.StatusNotFound)
+			return
+		}
+		if len(group.Zones) == 0 {
+			http.Error(w, fmt.Sprintf("lutron group %q has no configured zones", group.ID), http.StatusBadRequest)
+			return
+		}
+
+		var warnings []string
+		succeeded := 0
+		for _, z := range group.Zones {
+			if err := client.SetLevel(z, req.Level); err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: %v", z, err))
+			} else {
+				succeeded++
+			}
+		}
+		if succeeded == 0 {
+			http.Error(w, strings.Join(warnings, "; "), http.StatusInternalServerError)
+			return
+		}
+
+		resp := map[string]any{
+			"status": "ok",
+			"action": "set_group",
+			"id":     group.ID,
+			"name":   group.Name,
+			"zones":  group.Zones,
+			"level":  req.Level,
+		}
+		if len(warnings) > 0 {
+			resp["warnings"] = warnings
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	}))
 
 	mux.HandleFunc("/api/lutron/status", func(w http.ResponseWriter, r *http.Request) {
 		statuses, err := client.GetAllZoneStatuses()

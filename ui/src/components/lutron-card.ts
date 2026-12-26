@@ -11,6 +11,8 @@ export class LutronCard extends BaseCard {
   @property({ type: String }) subtitle = '';
   @property({ type: Number }) level = 0;
   @property({ type: Boolean }) isMaster = false;
+  @property({ type: Boolean }) isGroup = false;
+  @property({ type: Boolean }) isPriority = false;
 
   @state() private draftLevel: number | null = null;
   @query('input.slider') private sliderEl!: HTMLInputElement | null;
@@ -113,6 +115,8 @@ export class LutronCard extends BaseCard {
           <div class="badge-row">
             <lustrous-badge tone="cobalt" icon="lightbulb">Lutron</lustrous-badge>
             ${this.isMaster ? html`<lustrous-badge tone="accent">Master</lustrous-badge>` : nothing}
+            ${this.isGroup ? html`<lustrous-badge tone="accent">Group</lustrous-badge>` : nothing}
+            ${this.isPriority ? html`<lustrous-badge tone="amber">Priority</lustrous-badge>` : nothing}
           </div>
           <lustrous-button
             variant=${this.isMaster ? 'outline' : isLit ? 'tonal' : 'outline'}

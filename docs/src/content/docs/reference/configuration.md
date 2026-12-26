@@ -21,6 +21,15 @@ Location: `~/.config/homectl/config.json`
   "api_host": "127.0.0.1",
   "callback_ip": "192.168.1.100",
   "lutron_bridge": "192.168.1.50",
+  "lutron_groups": [
+    {
+      "id": "media-room",
+      "name": "Media Room",
+      "zones": ["/zone/1", "/zone/2", "/zone/3"],
+      "priority": true
+    }
+  ],
+  "lutron_priority_zones": ["/zone/1", "/zone/4"],
   "sonos_default_service": "Spotify",
   "camera_auth": "admin:MyCameraPassword",
   "qolsys_host": "192.168.1.30",
@@ -35,6 +44,8 @@ Location: `~/.config/homectl/config.json`
 | `api_host` | string | **Optional.** Host or IP address for `homectl serve` to bind to (e.g. `"127.0.0.1"`, `"0.0.0.0"`, or a Tailscale IP `"100.x.y.z"`). Defaults to `"0.0.0.0"`. |
 | `callback_ip` | string | **Optional.** The local IP address of your host machine. IoT devices (like Sonos speakers) send inbound HTTP `NOTIFY` events to this IP. Essential when running `homectl` in multi-homed or containerized environments. |
 | `lutron_bridge` | string | **Optional.** Static IP address of the Lutron Smart Bridge (overridden by `HOMECTL_LUTRON_BRIDGE` or `--bridge`). |
+| `lutron_groups` | array | **Optional.** Named Lutron zone groups (`{id, name, zones, priority?}`) surfaced across REST API (`/api/lutron/groups`, `/api/lutron/group`), CLI (`lutron list groups`, `lutron set group`), Web UI, and TUI. |
+| `lutron_priority_zones` | array | **Optional.** Ordered list of Lutron zone HREFs (e.g. `["/zone/1", "/zone/4"]`) tagged as priority lights and sorted first in Web UI and TUI. |
 | `sonos_default_service` | string | **Optional.** Preferred music streaming service name or ID (e.g. `"Spotify"`, `"Apple Music"`) highlighted by `sonos services` and `sonos_list_services`. |
 | `camera_auth` | string | **Optional.** Global `username:password` credentials automatically prepended to discovered RTSP camera URLs when streaming. |
 | `qolsys_host` | string | **Optional.** Static IP address of the Qolsys IQ Panel (overridden by `HOMECTL_QOLSYS_HOST` or `--host`). |

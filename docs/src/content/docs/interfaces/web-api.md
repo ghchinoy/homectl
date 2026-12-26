@@ -11,9 +11,11 @@ When running `homectl serve`, the application exposes a REST API on the configur
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/lutron/devices` | Returns all Lutron devices with assigned nicknames and zone hrefs |
+| `GET` | `/api/lutron/devices` | Returns all Lutron devices with assigned nicknames, zone hrefs, and `Priority` tags |
+| `GET` | `/api/lutron/groups` | Returns configured named Lutron light groups with aggregate level, `any_on`, `on_count`, per-zone levels, and `priority_zones` |
 | `GET` | `/api/lutron/status` | Batch query returning current status and dimming level for all zones |
 | `POST` | `/api/lutron/set` | Sets brightness for a specific zone. Body: `{"href": "/zone/1", "level": 75}` |
+| `POST` | `/api/lutron/group` | Sets brightness for all zones in a configured named group. Body: `{"id": "media-room", "level": 40}` |
 | `POST` | `/api/lutron/all` | Sets brightness for all zones simultaneously. Body: `{"level": 0}` |
 
 ### Sonos Endpoints

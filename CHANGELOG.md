@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Native Lutron Light Groups & Priority Tagging (`control-wwu`):** Added `lutron_groups` and `lutron_priority_zones` in `config.json`, `GET /api/lutron/groups` and `POST /api/lutron/group` REST endpoints (guarded by `requireLocalOrigin`), `Priority` enrichment on `GET /api/lutron/devices`, CLI `homectl lutron list groups` and `homectl lutron set group` (`--dry-run`, `--json`), Lustrous group/priority cards in Web UI, and group/priority rows in the Bubble Tea TUI.
+
 ### Changed
 - **Go Toolchain & Module Security:** Bumped workspace Go floor to `1.26.12` (`1.27.5` in `evals/mcp`), upgraded `golang.org/x/net@v0.64.0`, `golang.org/x/crypto@v0.60.0`, `github.com/pion/dtls/v3@v3.1.14`, `github.com/modelcontextprotocol/go-sdk@v1.9.1`, and `github.com/mark3labs/mcp-go@v1.10.0` to clear all `govulncheck` advisories.
 - **GitHub Actions Node 24 Pinning:** Upgraded all pinned workflow action SHAs across `ci.yml`, `docs.yml`, and `release.yml` (`checkout@v7.0.1`, `setup-go@v7.1.0`, `setup-node@v7.2.0`, `configure-pages@v6.0.0`, `upload-pages-artifact@v5.0.1`, `deploy-pages@v5.0.1`, `attest-build-provenance@v4.2.2`).
