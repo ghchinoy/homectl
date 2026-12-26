@@ -3,8 +3,12 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -54,16 +58,97 @@ type LutronGroup struct {
 
 // AppConfig represents the application configuration
 type AppConfig struct {
-	CallbackIP          string          `json:"callback_ip"`                     // Manual override for GENA listener
-	CameraAuth          string          `json:"camera_auth"`                     // global user:pass for cameras
-	LutronBridge        string          `json:"lutron_bridge"`                   // Lutron Caseta / RA2 Select bridge IP address
-	LutronGroups        []LutronGroup   `json:"lutron_groups,omitempty"`         // Configurable named Lutron zone groups
-	LutronPriorityZones []string        `json:"lutron_priority_zones,omitempty"` // Ordered Lutron zone HREFs tagged as priority lights
-	SonosDefaultService string          `json:"sonos_default_service"`           // Default music service (e.g. Spotify, Apple Music)
-	APIHost             string          `json:"api_host,omitempty"`              // Host/IP address for API server to bind to (e.g. 127.0.0.1, 0.0.0.0, or Tailscale IP)
-	QolsysHost          string          `json:"qolsys_host,omitempty"`           // Qolsys IQ Panel IP address
-	QolsysToken         string          `json:"qolsys_token,omitempty"`          // Qolsys IQ Panel 6-digit access token
-	Roborock            *RoborockConfig `json:"roborock,omitempty"`              // Local Roborock server & fleet configuration
+	CallbackIP          string            `json:"callback_ip"`                     // Manual override for GENA listener
+	CameraAuth          string            `json:"camera_auth"`                     // global user:pass for cameras
+	CameraStreams       map[string]string `json:"camera_streams,omitempty"`        // per-camera IP -> RTSP path (e.g. "/live/ch0") or full rtsp:// URL
+	LutronBridge        string            `json:"lutron_bridge"`                   // Lutron Caseta / RA2 Select bridge IP address
+	LutronGroups        []LutronGroup     `json:"lutron_groups,omitempty"`         // Configurable named Lutron zone groups
+	LutronPriorityZones []string          `json:"lutron_priority_zones,omitempty"` // Ordered Lutron zone HREFs tagged as priority lights
+	SonosDefaultService string            `json:"sonos_default_service"`           // Default music service (e.g. Spotify, Apple Music)
+	APIHost             string            `json:"api_host,omitempty"`              // Host/IP address for API server to bind to (e.g. 127.0.0.1, 0.0.0.0, or Tailscale IP)
+	QolsysHost          string            `json:"qolsys_host,omitempty"`           // Qolsys IQ Panel IP address
+	QolsysToken         string            `json:"qolsys_token,omitempty"`          // Qolsys IQ Panel 6-digit access token
+	Roborock            *RoborockConfig   `json:"roborock,omitempty"`              // Local Roborock server & fleet configuration
+}
+
+var urlCredentialsPattern = regexp.MustCompile(`(?i)\b((?:rtsp|http)s?://)([^/\s@]+)@`)
+
+// RedactURLCredentials masks embedded userinfo credentials in RTSP/HTTP URLs
+// (for example, rtsp://user:pass@host -> rtsp://***@host) for safe logging and error messages.
+func RedactURLCredentials(s string) string {
+	return urlCredentialsPattern.ReplaceAllString(s, "${1}***@")
+}
+
+func parseCameraUserinfo(raw string) *url.Userinfo {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if user, pass, ok := strings.Cut(trimmed, ":"); ok {
+		return url.UserPassword(user, pass)
+	}
+	return url.User(trimmed)
+}
+
+// ResolveCameraRTSPURL builds the RTSP stream URL for a validated IPv4 camera address,
+// applying any per-camera path or URL override in CameraStreams and global CameraAuth.
+// Full rtsp:// or rtsps:// overrides are restricted to the requested camera IP to prevent SSRF.
+func (c AppConfig) ResolveCameraRTSPURL(ip string) (string, error) {
+	parsedIP := net.ParseIP(strings.TrimSpace(ip))
+	if parsedIP == nil || parsedIP.To4() == nil {
+		return "", fmt.Errorf("invalid camera IPv4 address %q", ip)
+	}
+	canonicalIP := parsedIP.To4().String()
+
+	override := strings.TrimSpace(c.CameraStreams[canonicalIP])
+	if override == "" {
+		u := &url.URL{
+			Scheme: "rtsp",
+			User:   parseCameraUserinfo(c.CameraAuth),
+			Host:   net.JoinHostPort(canonicalIP, "554"),
+		}
+		return u.String(), nil
+	}
+
+	if strings.Contains(override, "://") {
+		u, err := url.Parse(override)
+		if err != nil {
+			return "", fmt.Errorf("invalid camera_streams URL for %s: %w", canonicalIP, err)
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "rtsp" && scheme != "rtsps" {
+			return "", fmt.Errorf("camera_streams URL for %s must use rtsp or rtsps scheme, got %q", canonicalIP, u.Scheme)
+		}
+		u.Scheme = scheme
+		hostIP := net.ParseIP(u.Hostname())
+		if hostIP == nil || !hostIP.Equal(parsedIP) {
+			return "", fmt.Errorf("camera_streams host %q does not match requested camera IP %s", u.Hostname(), canonicalIP)
+		}
+		if u.User == nil && strings.TrimSpace(c.CameraAuth) != "" {
+			u.User = parseCameraUserinfo(c.CameraAuth)
+		}
+		return u.String(), nil
+	}
+
+	if strings.HasPrefix(override, "//") {
+		return "", fmt.Errorf("invalid camera_streams path for %s: protocol-relative paths are not allowed", canonicalIP)
+	}
+	if !strings.HasPrefix(override, "/") {
+		override = "/" + override
+	}
+	ref, err := url.Parse(override)
+	if err != nil || ref.Scheme != "" || ref.Host != "" {
+		return "", fmt.Errorf("invalid camera_streams path for %s", canonicalIP)
+	}
+	u := &url.URL{
+		Scheme:   "rtsp",
+		User:     parseCameraUserinfo(c.CameraAuth),
+		Host:     net.JoinHostPort(canonicalIP, "554"),
+		Path:     ref.Path,
+		RawPath:  ref.RawPath,
+		RawQuery: ref.RawQuery,
+	}
+	return u.String(), nil
 }
 
 // NormalizeZoneHref canonicalizes a Lutron zone HREF (trimming whitespace and trailing "/status").

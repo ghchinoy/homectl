@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -390,6 +393,150 @@ func TestAPIMux_LutronGroupsAndPriorityTagging(t *testing.T) {
 			if rec.Code != tc.want {
 				t.Errorf("POST /api/lutron/group (%s) status = %d, want %d", tc.name, rec.Code, tc.want)
 			}
+		}
+	})
+}
+
+func TestSecurityStreamHelperProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_SECURITY_STREAM_HELPER") != "1" {
+		return
+	}
+	var mode, rtspURL string
+	for i, arg := range os.Args {
+		if arg == "--" && i+2 < len(os.Args) {
+			mode = os.Args[i+1]
+			rtspURL = os.Args[i+2]
+			break
+		}
+	}
+	switch mode {
+	case "ok":
+		fmt.Fprint(os.Stdout, "--ffmpeg\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\nJPEG\r\n")
+		os.Exit(0)
+	case "auth_fail":
+		fmt.Fprintf(os.Stderr, "[rtsp @ 0x1] method DESCRIBE failed: 401 Unauthorized for %s\n", rtspURL)
+		os.Exit(1)
+	default:
+		os.Exit(2)
+	}
+}
+
+func TestAPIMux_SecurityStreamProxy(t *testing.T) {
+	origCmd := newCameraStreamCmd
+	t.Cleanup(func() { newCameraStreamCmd = origCmd })
+
+	helperCmd := func(mode string, capturedURL *string) func(context.Context, string) *exec.Cmd {
+		return func(ctx context.Context, rtspURL string) *exec.Cmd {
+			if capturedURL != nil {
+				*capturedURL = rtspURL
+			}
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=TestSecurityStreamHelperProcess", "--", mode, rtspURL)
+			cmd.Env = append(os.Environ(), "GO_WANT_SECURITY_STREAM_HELPER=1")
+			return cmd
+		}
+	}
+
+	t.Run("streams_mjpeg_with_matching_boundary_and_proxy_headers", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		if err := config.EnsureDir(); err != nil {
+			t.Fatalf("config.EnsureDir() failed: %v", err)
+		}
+		cfgJSON := `{
+			"camera_auth": "admin:topsecret",
+			"camera_streams": {
+				"192.168.1.200": "/live/ch0"
+			}
+		}`
+		if err := os.WriteFile(config.Path("config.json"), []byte(cfgJSON), 0644); err != nil {
+			t.Fatalf("os.WriteFile(config.json) failed: %v", err)
+		}
+
+		var gotURL string
+		newCameraStreamCmd = helperCmd("ok", &gotURL)
+
+		mux := newAPIMux(&mockLutronAPI{}, t.TempDir(), false)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/security/stream?ip=192.168.1.200", nil)
+		mux.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/security/stream status = %d body=%q, want %d", rec.Code, rec.Body.String(), http.StatusOK)
+		}
+		if gotURL != "rtsp://admin:topsecret@192.168.1.200:554/live/ch0" {
+			t.Errorf("resolved RTSP URL = %q, want %q", gotURL, "rtsp://admin:topsecret@192.168.1.200:554/live/ch0")
+		}
+		if got, want := rec.Header().Get("Content-Type"), "multipart/x-mixed-replace; boundary=ffmpeg"; got != want {
+			t.Errorf("Content-Type = %q, want %q", got, want)
+		}
+		if got, want := rec.Header().Get("X-Accel-Buffering"), "no"; got != want {
+			t.Errorf("X-Accel-Buffering = %q, want %q", got, want)
+		}
+		if got := rec.Header().Get("Cache-Control"); !strings.Contains(got, "no-cache") {
+			t.Errorf("Cache-Control = %q, want contains no-cache", got)
+		}
+		if !rec.Flushed {
+			t.Errorf("GET /api/security/stream Flushed = false, want true")
+		}
+		if !strings.HasPrefix(rec.Body.String(), "--ffmpeg\r\n") {
+			t.Errorf("GET /api/security/stream body = %q, want prefix --ffmpeg", rec.Body.String())
+		}
+	})
+
+	t.Run("immediate_ffmpeg_failure_returns_502_with_redacted_credentials", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		if err := config.EnsureDir(); err != nil {
+			t.Fatalf("config.EnsureDir() failed: %v", err)
+		}
+		cfgJSON := `{"camera_auth": "admin:S3cr3tPass!"}`
+		if err := os.WriteFile(config.Path("config.json"), []byte(cfgJSON), 0644); err != nil {
+			t.Fatalf("os.WriteFile(config.json) failed: %v", err)
+		}
+
+		newCameraStreamCmd = helperCmd("auth_fail", nil)
+
+		mux := newAPIMux(&mockLutronAPI{}, t.TempDir(), false)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/security/stream?ip=192.168.1.200", nil)
+		mux.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("GET /api/security/stream (auth_fail) status = %d, want %d", rec.Code, http.StatusBadGateway)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "401 Unauthorized") {
+			t.Errorf("GET /api/security/stream (auth_fail) body = %q, want contains 401 Unauthorized", body)
+		}
+		if strings.Contains(body, "S3cr3tPass") || strings.Contains(body, "admin:S3cr3tPass") {
+			t.Errorf("GET /api/security/stream (auth_fail) leaked credentials in body: %q", body)
+		}
+	})
+
+	t.Run("ssrf_host_mismatch_in_camera_streams_rejected_with_400", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		if err := config.EnsureDir(); err != nil {
+			t.Fatalf("config.EnsureDir() failed: %v", err)
+		}
+		cfgJSON := `{"camera_streams": {"192.168.1.200": "rtsp://10.0.0.5:554/stream"}}`
+		if err := os.WriteFile(config.Path("config.json"), []byte(cfgJSON), 0644); err != nil {
+			t.Fatalf("os.WriteFile(config.json) failed: %v", err)
+		}
+
+		called := false
+		newCameraStreamCmd = func(ctx context.Context, rtspURL string) *exec.Cmd {
+			called = true
+			return origCmd(ctx, rtspURL)
+		}
+
+		mux := newAPIMux(&mockLutronAPI{}, t.TempDir(), false)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/security/stream?ip=192.168.1.200", nil)
+		mux.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("GET /api/security/stream (host mismatch) status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+		if called {
+			t.Errorf("GET /api/security/stream (host mismatch) invoked ffmpeg, want blocked before exec")
 		}
 	})
 }

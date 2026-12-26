@@ -32,6 +32,9 @@ Location: `~/.config/homectl/config.json`
   "lutron_priority_zones": ["/zone/1", "/zone/4"],
   "sonos_default_service": "Spotify",
   "camera_auth": "admin:MyCameraPassword",
+  "camera_streams": {
+    "192.168.1.200": "/live/ch0"
+  },
   "qolsys_host": "192.168.1.30",
   "qolsys_token": "123456"
 }
@@ -48,6 +51,7 @@ Location: `~/.config/homectl/config.json`
 | `lutron_priority_zones` | array | **Optional.** Ordered list of Lutron zone HREFs (e.g. `["/zone/1", "/zone/4"]`) tagged as priority lights and sorted first in Web UI and TUI. |
 | `sonos_default_service` | string | **Optional.** Preferred music streaming service name or ID (e.g. `"Spotify"`, `"Apple Music"`) highlighted by `sonos services` and `sonos_list_services`. |
 | `camera_auth` | string | **Optional.** Global `username:password` credentials automatically prepended to discovered RTSP camera URLs when streaming. |
+| `camera_streams` | object | **Optional.** Map of camera IPv4 address to RTSP stream path (e.g. `"/live/ch0"`) or full `rtsp://` / `rtsps://` URL (must match the camera IP) used by `/api/security/stream`. |
 | `qolsys_host` | string | **Optional.** Static IP address of the Qolsys IQ Panel (overridden by `HOMECTL_QOLSYS_HOST` or `--host`). |
 | `qolsys_token` | string | **Optional.** 6-digit Control4 / 3rd-party integration token for the Qolsys IQ Panel (overridden by `HOMECTL_QOLSYS_TOKEN` or `--token`). |
 

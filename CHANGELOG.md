@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Web UI & Starlight Docs Dependencies:** Upgraded `@ghchinoy/lustrous-lit` from `0.2.0` to `0.6.0` in `ui/`, and upgraded `astro@7.5.3` / `@astrojs/starlight@0.43.4` with `css-select` / `css-what` security overrides in `docs/` (`0` npm audit advisories).
 
 ### Fixed
+- **Camera RTSP-to-MJPEG Stream Proxy (`control-v0k`):** Aligned `/api/security/stream` multipart boundary (`boundary=ffmpeg` with explicit `ffmpeg -boundary_tag ffmpeg`), added `Cache-Control: no-cache`, `Pragma: no-cache`, and `X-Accel-Buffering: no` headers with per-chunk `http.Flusher` flushing, deferred `200 OK` until the first frame arrives (returning credential-redacted `502 Bad Gateway` on immediate FFmpeg/RTSP errors), and added SSRF-checked per-camera `camera_streams` path/URL overrides in `config.json`.
 - **API & Frontend Hardening:** Disabled HTTP redirects on `/api/sonos/art` proxy requests to block redirect-based SSRF, added upfront `id`/`action` validation on `/api/roborock/control`, added `ResponseHeaderTimeout` on `/api/roborock/events` SSE proxying, serialized empty REST API slices as `[]`, added `AbortController` + monotonic sequence guards to Sonos source loading in `ui/src/dashboard.ts`, and hardened `ui/src/api.ts` `fetch` parsing (`204`/invalid-JSON handling and `AbortSignal` support).
 - **Go Test Readability:** Standardized test failure messages across `cmd/mcp-sonos`, `modules/roborock`, `pkg/config`, `ui`, `tests/mcpe2e`, and `evals/mcp` to include function names and inputs.
 

@@ -40,9 +40,189 @@ type lutronAPI interface {
 }
 
 const (
-	maxAPIJSONBodyBytes = 64 << 10 // 64 KiB cap on inbound API JSON bodies
-	maxArtProxyBytes    = 10 << 20 // 10 MiB cap on proxied album art images
+	maxAPIJSONBodyBytes   = 64 << 10 // 64 KiB cap on inbound API JSON bodies
+	maxArtProxyBytes      = 10 << 20 // 10 MiB cap on proxied album art images
+	mjpegBoundaryTag      = "ffmpeg"
+	maxFFmpegStderrBytes  = 4 << 10  // 4 KiB bounded stderr capture for diagnostics
+	mjpegStreamBufferSize = 32 << 10 // 32 KiB streaming read buffer
 )
+
+// newCameraStreamCmd builds the ffmpeg command used by /api/security/stream.
+// Overridden in tests to exercise the proxy pipeline without a live camera or ffmpeg binary.
+var newCameraStreamCmd = func(ctx context.Context, rtspURL string) *exec.Cmd {
+	return exec.CommandContext(ctx, "ffmpeg",
+		"-hide_banner",
+		"-loglevel", "error",
+		"-rtsp_transport", "tcp",
+		"-i", rtspURL,
+		"-f", "mpjpeg",
+		"-boundary_tag", mjpegBoundaryTag,
+		"-q:v", "3",
+		"-vcodec", "mjpeg",
+		"pipe:1",
+	)
+}
+
+type tailBuffer struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.limit <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= b.limit {
+		b.buf = append(b.buf[:0], p[len(p)-b.limit:]...)
+		return len(p), nil
+	}
+	if overflow := len(b.buf) + len(p) - b.limit; overflow > 0 {
+		b.buf = append(b.buf[:0], b.buf[overflow:]...)
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
+
+func summarizeFFmpegError(stderrText string, waitErr, readErr error, cameraAuth string) string {
+	var msg string
+	for _, rawLine := range strings.Split(stderrText, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line != "" {
+			msg = line
+		}
+	}
+	if msg == "" && waitErr != nil {
+		msg = waitErr.Error()
+	}
+	if msg == "" && readErr != nil {
+		msg = readErr.Error()
+	}
+	if msg == "" {
+		msg = "stream ended before producing any video frames"
+	}
+	msg = config.RedactURLCredentials(msg)
+	if auth := strings.TrimSpace(cameraAuth); auth != "" {
+		msg = strings.ReplaceAll(msg, auth, "***")
+		if _, pass, ok := strings.Cut(auth, ":"); ok && len(pass) >= 3 {
+			msg = strings.ReplaceAll(msg, pass, "***")
+			if escaped := url.QueryEscape(pass); escaped != pass {
+				msg = strings.ReplaceAll(msg, escaped, "***")
+			}
+		}
+	}
+	if len(msg) > 256 {
+		msg = msg[:256]
+	}
+	return msg
+}
+
+func handleSecurityStream(w http.ResponseWriter, r *http.Request) {
+	validIP, err := validateDeviceIP(r.URL.Query().Get("ip"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	parsedIP := net.ParseIP(validIP)
+	if parsedIP == nil || parsedIP.To4() == nil {
+		http.Error(w, "invalid ip address", http.StatusBadRequest)
+		return
+	}
+
+	cfg := config.LoadConfig()
+	rtspURL, err := cfg.ResolveCameraRTSPURL(parsedIP.String())
+	if err != nil {
+		http.Error(w, config.RedactURLCredentials(err.Error()), http.StatusBadRequest)
+		return
+	}
+
+	// Cancel ffmpeg immediately when the browser disconnects.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	cmd := newCameraStreamCmd(ctx, rtspURL)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	stderrBuf := &tailBuffer{limit: maxFFmpegStderrBytes}
+	cmd.Stderr = stderrBuf
+
+	if err := cmd.Start(); err != nil {
+		detail := summarizeFFmpegError("", err, nil, cfg.CameraAuth)
+		fmt.Printf("Camera stream start error (%s): %s\n", parsedIP.String(), detail)
+		http.Error(w, "camera stream unavailable: "+detail, http.StatusBadGateway)
+		return
+	}
+
+	// Wait for the first frame byte before committing 200 OK so immediate RTSP
+	// failures (401/404/refused) surface as 502 Bad Gateway instead of hanging.
+	buf := make([]byte, mjpegStreamBufferSize)
+	var firstN int
+	var firstErr error
+	for firstN == 0 && firstErr == nil {
+		firstN, firstErr = stdout.Read(buf)
+	}
+	if firstN == 0 {
+		waitErr := cmd.Wait()
+		detail := summarizeFFmpegError(stderrBuf.String(), waitErr, firstErr, cfg.CameraAuth)
+		fmt.Printf("Camera stream error (%s): %s\n", parsedIP.String(), detail)
+		http.Error(w, "camera stream unavailable: "+detail, http.StatusBadGateway)
+		return
+	}
+
+	// Disable the server-wide 30s WriteTimeout for continuous MJPEG camera streams.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+mjpegBoundaryTag)
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	flusher, hasFlusher := w.(http.Flusher)
+	writeAndFlush := func(p []byte) error {
+		if _, err := w.Write(p); err != nil {
+			return err
+		}
+		if hasFlusher {
+			flusher.Flush()
+		}
+		return nil
+	}
+
+	if err := writeAndFlush(buf[:firstN]); err != nil {
+		cancel()
+		_ = cmd.Wait()
+		return
+	}
+	if firstErr == nil {
+		for {
+			n, readErr := stdout.Read(buf)
+			if n > 0 {
+				if writeErr := writeAndFlush(buf[:n]); writeErr != nil {
+					cancel()
+					break
+				}
+			}
+			if readErr != nil {
+				break
+			}
+		}
+	}
+	_ = cmd.Wait()
+}
 
 // isAllowedLocalOrigin verifies that browser-initiated requests originate from
 // the same host, a configured Tailscale/APIHost interface, or localhost (W3C User Agents § 3.1 P4).
@@ -900,61 +1080,7 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 		json.NewEncoder(w).Encode(results)
 	})
 
-	mux.HandleFunc("/api/security/stream", func(w http.ResponseWriter, r *http.Request) {
-		validIP, err := validateDeviceIP(r.URL.Query().Get("ip"))
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		parsedIP := net.ParseIP(validIP)
-		if parsedIP == nil || parsedIP.To4() == nil {
-			http.Error(w, "invalid ip address", http.StatusBadRequest)
-			return
-		}
-
-		cfg := config.LoadConfig()
-		rtspURL := fmt.Sprintf("rtsp://%s:554", parsedIP.String())
-		if cfg.CameraAuth != "" {
-			rtspURL = fmt.Sprintf("rtsp://%s@%s:554", cfg.CameraAuth, parsedIP.String())
-		}
-
-		// Use context to kill ffmpeg when the browser disconnects
-		ctx, cancel := context.WithCancel(r.Context())
-		defer cancel()
-
-		// ffmpeg -rtsp_transport tcp -i rtsp://... -f mpjpeg -q:v 3 -vcodec mjpeg pipe:1
-		cmd := exec.CommandContext(ctx, "ffmpeg",
-			"-rtsp_transport", "tcp",
-			"-i", rtspURL,
-			"-f", "mpjpeg",
-			"-q:v", "3",
-			"-vcodec", "mjpeg",
-			"pipe:1",
-		)
-
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		// Capture stderr for debugging
-		cmd.Stderr = os.Stderr
-
-		if err := cmd.Start(); err != nil {
-			fmt.Printf("FFmpeg Start Error: %v\n", err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		// Disable the server-wide 30s WriteTimeout for continuous MJPEG camera streams
-		rc := http.NewResponseController(w)
-		_ = rc.SetWriteDeadline(time.Time{})
-
-		w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=ffserver")
-		io.Copy(w, stdout)
-		cmd.Wait()
-	})
+	mux.HandleFunc("/api/security/stream", handleSecurityStream)
 
 	mux.HandleFunc("/api/sonos/art", func(w http.ResponseWriter, r *http.Request) {
 		ip := r.URL.Query().Get("ip")

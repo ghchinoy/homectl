@@ -131,3 +131,124 @@ func TestLoadConfigLutronGroupsAndPriorityZones(t *testing.T) {
 		t.Errorf("LutronPriorityZoneSet() = %v, want /zone/1 and /zone/5 true", prioSet)
 	}
 }
+
+func TestResolveCameraRTSPURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     AppConfig
+		ip      string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "bare_ip_no_auth",
+			cfg:  AppConfig{},
+			ip:   "192.168.1.200",
+			want: "rtsp://192.168.1.200:554",
+		},
+		{
+			name: "global_camera_auth",
+			cfg:  AppConfig{CameraAuth: "admin:s3cr3t"},
+			ip:   "192.168.1.200",
+			want: "rtsp://admin:s3cr3t@192.168.1.200:554",
+		},
+		{
+			name: "global_camera_auth_special_chars_encoded",
+			cfg:  AppConfig{CameraAuth: "admin:p@ss:word"},
+			ip:   "192.168.1.200",
+			want: "rtsp://admin:p%40ss%3Aword@192.168.1.200:554",
+		},
+		{
+			name: "relative_path_with_leading_slash",
+			cfg: AppConfig{
+				CameraAuth:    "admin:pass",
+				CameraStreams: map[string]string{"192.168.1.200": "/live/ch0?subtype=1"},
+			},
+			ip:   "192.168.1.200",
+			want: "rtsp://admin:pass@192.168.1.200:554/live/ch0?subtype=1",
+		},
+		{
+			name: "relative_path_without_leading_slash",
+			cfg: AppConfig{
+				CameraStreams: map[string]string{"192.168.1.200": "h264Preview_01_main"},
+			},
+			ip:   "192.168.1.200",
+			want: "rtsp://192.168.1.200:554/h264Preview_01_main",
+		},
+		{
+			name: "full_rtsp_url_inherits_global_auth_when_missing",
+			cfg: AppConfig{
+				CameraAuth:    "admin:globalpass",
+				CameraStreams: map[string]string{"192.168.1.200": "rtsp://192.168.1.200:8554/stream1"},
+			},
+			ip:   "192.168.1.200",
+			want: "rtsp://admin:globalpass@192.168.1.200:8554/stream1",
+		},
+		{
+			name: "full_rtsp_url_preserves_per_camera_credentials",
+			cfg: AppConfig{
+				CameraAuth:    "admin:globalpass",
+				CameraStreams: map[string]string{"192.168.1.200": "rtsps://camuser:campass@192.168.1.200:322/live"},
+			},
+			ip:   "192.168.1.200",
+			want: "rtsps://camuser:campass@192.168.1.200:322/live",
+		},
+		{
+			name: "ssrf_host_mismatch_rejected",
+			cfg: AppConfig{
+				CameraStreams: map[string]string{"192.168.1.200": "rtsp://192.168.1.99:554/stream1"},
+			},
+			ip:      "192.168.1.200",
+			wantErr: true,
+		},
+		{
+			name: "non_rtsp_scheme_rejected",
+			cfg: AppConfig{
+				CameraStreams: map[string]string{"192.168.1.200": "http://192.168.1.200/video"},
+			},
+			ip:      "192.168.1.200",
+			wantErr: true,
+		},
+		{
+			name: "protocol_relative_path_rejected",
+			cfg: AppConfig{
+				CameraStreams: map[string]string{"192.168.1.200": "//10.0.0.5/stream"},
+			},
+			ip:      "192.168.1.200",
+			wantErr: true,
+		},
+		{
+			name:    "invalid_ip_rejected",
+			cfg:     AppConfig{},
+			ip:      "camera.local",
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.cfg.ResolveCameraRTSPURL(tc.ip)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ResolveCameraRTSPURL(%q) = (%q, nil), want error", tc.ip, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ResolveCameraRTSPURL(%q) unexpected error: %v", tc.ip, err)
+			}
+			if got != tc.want {
+				t.Errorf("ResolveCameraRTSPURL(%q) = %q, want %q", tc.ip, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRedactURLCredentials(t *testing.T) {
+	in := "[rtsp @ 0x1] rtsp://admin:SuperSecret@192.168.1.200:554/live/ch0: Server returned 401 Unauthorized"
+	got := RedactURLCredentials(in)
+	want := "[rtsp @ 0x1] rtsp://***@192.168.1.200:554/live/ch0: Server returned 401 Unauthorized"
+	if got != want {
+		t.Errorf("RedactURLCredentials(%q) = %q, want %q", in, got, want)
+	}
+}
