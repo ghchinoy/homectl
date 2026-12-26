@@ -117,7 +117,11 @@ export interface RoborockDevicesResult {
   devices: RoborockDevice[];
 }
 
-async function getJSON<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
+async function getJSON<T>(
+  path: string,
+  params?: Record<string, string | number | undefined>,
+  signal?: AbortSignal,
+): Promise<T> {
   const url = new URL(`/api${path}`, window.location.origin);
   if (params) {
     for (const [k, v] of Object.entries(params)) {
@@ -126,24 +130,43 @@ async function getJSON<T>(path: string, params?: Record<string, string | number 
       }
     }
   }
-  const resp = await fetch(url.toString());
+  const resp = await fetch(url.toString(), { signal });
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
   }
-  return resp.json() as Promise<T>;
+  if (resp.status === 204) {
+    return {} as T;
+  }
+  const text = await resp.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`Invalid JSON response from /api${path}`);
+  }
 }
 
-async function postJSON<T = unknown>(path: string, body: unknown): Promise<T> {
+async function postJSON<T = unknown>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const resp = await fetch(`/api${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   });
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
   }
+  if (resp.status === 204) {
+    return {} as T;
+  }
   const text = await resp.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  if (!text) {
+    return undefined as T;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`Invalid JSON response from /api${path}`);
+  }
 }
 
 export const homectlApi = {
@@ -158,12 +181,12 @@ export const homectlApi = {
   getSonosStatus: () => getJSON<Record<string, SonosStatus>>('/sonos/status'),
   controlSonos: (ip: string, action: string, volume?: number) =>
     postJSON('/sonos/control', { ip, action, volume }),
-  getSonosFavorites: (ip?: string) =>
-    getJSON<SonosFavoritesResult>('/sonos/favorites', ip ? { ip } : undefined),
+  getSonosFavorites: (ip?: string, signal?: AbortSignal) =>
+    getJSON<SonosFavoritesResult>('/sonos/favorites', ip ? { ip } : undefined, signal),
   playSonosFavorite: (ip: string, favoriteId: string) =>
     postJSON('/sonos/play-favorite', { ip, favorite_id: favoriteId }),
-  getSonosServices: (ip?: string) =>
-    getJSON<SonosServicesResult>('/sonos/services', ip ? { ip } : undefined),
+  getSonosServices: (ip?: string, signal?: AbortSignal) =>
+    getJSON<SonosServicesResult>('/sonos/services', ip ? { ip } : undefined, signal),
   playSonosStream: (ip: string, url: string, title?: string) =>
     postJSON('/sonos/play-stream', { ip, url, title }),
   addSonosToQueue: (ip: string, uri: string, asNext?: boolean, metadata?: string) =>
@@ -192,6 +215,6 @@ export const homectlApi = {
   // Utils
   getArtUrl: (ip: string, path: string) => {
     if (!path) return '';
-    return `/api/sonos/art?ip=${ip}&path=${encodeURIComponent(path)}`;
-  }
+    return `/api/sonos/art?ip=${encodeURIComponent(ip)}&path=${encodeURIComponent(path)}`;
+  },
 };

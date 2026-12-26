@@ -354,7 +354,7 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 			sonos.Device
 			Nickname string `json:"Nickname,omitempty"`
 		}
-		var results []NicknamedSonos
+		results := make([]NicknamedSonos, 0, len(devices))
 		for _, d := range devices {
 			nick := ""
 			if n, ok := nicknames[d.IP]; ok {
@@ -522,6 +522,9 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 			return
 		}
 
+		if favs == nil {
+			favs = []sonos.Favorite{}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"count":     len(favs),
@@ -598,6 +601,9 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 			defPtr = &defSvc
 		}
 
+		if services == nil {
+			services = []sonos.MusicService{}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"count":    len(services),
@@ -741,7 +747,7 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 		devices := manager.DiscoverAll(2 * time.Second)
 
 		nicknames := config.LoadNicknames()
-		var results []map[string]string
+		results := make([]map[string]string, 0, len(devices))
 		for _, d := range devices {
 			name := d.Name
 			if nick, ok := nicknames[d.IP]; ok {
@@ -821,7 +827,13 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 			return
 		}
 
-		artClient := &http.Client{Timeout: 5 * time.Second}
+		artClient := &http.Client{
+			Timeout: 5 * time.Second,
+			// Prevent redirect-based SSRF bypassing resolveArtTargetURL.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 		artReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 		if err != nil {
 			http.Error(w, "invalid art url", http.StatusBadRequest)
@@ -1018,7 +1030,9 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		resp, err := (&http.Client{}).Do(req)
+		sseTransport := http.DefaultTransport.(*http.Transport).Clone()
+		sseTransport.ResponseHeaderTimeout = 10 * time.Second
+		resp, err := (&http.Client{Transport: sseTransport}).Do(req)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -1061,6 +1075,10 @@ func newAPIMuxWithUI(client lutronAPI, uiHandler http.Handler, debugEnabled bool
 			DryRun    bool   `json:"dry_run,omitempty"`
 		}
 		if !decodeJSONBody(w, r, &payload) {
+			return
+		}
+		if strings.TrimSpace(payload.ID) == "" || strings.TrimSpace(payload.Action) == "" {
+			http.Error(w, "id and action are required", http.StatusBadRequest)
 			return
 		}
 		var out map[string]any

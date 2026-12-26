@@ -186,6 +186,8 @@ func TestAPIMux_LutronAndSecurityGuards(t *testing.T) {
 			{route: "/api/sonos/play-stream", body: `{"ip":"169.254.169.254","url":"https://example.com/a.mp3"}`},
 			{route: "/api/sonos/queue-add", body: `{"ip":"0.0.0.0","uri":"x-file-cifs://nas/a.mp3"}`},
 			{route: "/api/cast/control", body: `{"ip":"localhost","action":"pause"}`},
+			{route: "/api/roborock/control", body: `{"id":"","action":"dock"}`},
+			{route: "/api/roborock/control", body: `{"id":"144001","action":""}`},
 		}
 		for _, pc := range postCases {
 			rec := httptest.NewRecorder()

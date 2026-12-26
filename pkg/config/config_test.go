@@ -11,7 +11,7 @@ func TestGetPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", tempDir)
 
 	if got, want := ConfigDir(), filepath.Join(tempDir, "homectl"); got != want {
-		t.Fatalf("ConfigDir() with XDG_CONFIG_HOME = %q, want %q", got, want)
+		t.Fatalf("ConfigDir(XDG_CONFIG_HOME=%q) = %q, want %q", tempDir, got, want)
 	}
 	p := Path("test.json")
 	if got := filepath.Base(p); got != "test.json" {

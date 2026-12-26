@@ -2017,7 +2017,7 @@ func TestSonosToolSchemasExposeActionEnums_ControlWqo(t *testing.T) {
 
 	listRes, err := session.ListTools(ctx, nil)
 	if err != nil {
-		t.Fatalf("ListTools() failed: %v", err)
+		t.Fatalf("session.ListTools(ctx, nil) failed: %v", err)
 	}
 
 	toolsByName := make(map[string]*mcp.Tool, len(listRes.Tools))

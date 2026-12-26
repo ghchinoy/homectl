@@ -76,6 +76,8 @@ export class HomectlDashboard extends LustrousElement {
   @state() private activeSection: SubsystemKey = 'lutron';
 
   private pollTimer?: number;
+  private sonosSourceController?: AbortController;
+  private sonosSourceSeq = 0;
   private darkMediaQuery?: MediaQueryList;
   private sectionObserver?: IntersectionObserver;
   private observedSections = new WeakSet<Element>();
@@ -336,6 +338,8 @@ export class HomectlDashboard extends LustrousElement {
       window.clearInterval(this.pollTimer);
       this.pollTimer = undefined;
     }
+    this.sonosSourceController?.abort();
+    this.sonosSourceController = undefined;
     this.sectionObserver?.disconnect();
     this.sectionObserver = undefined;
     this.darkMediaQuery?.removeEventListener('change', this.onSystemThemeChange);
@@ -562,10 +566,13 @@ export class HomectlDashboard extends LustrousElement {
   private async fetchLutronStatus() {
     try {
       const lutron = await homectlApi.getLutronStatus();
+      if (!Array.isArray(lutron)) return;
       const newLutronStatus: Record<string, number> = {};
-      lutron.forEach((s: { Zone: { href: string }; Level: number }) => {
-        const href = s.Zone.href.replace('/status', '');
-        newLutronStatus[href] = s.Level;
+      lutron.forEach((s: { Zone?: { href?: string }; Level: number }) => {
+        const href = s.Zone?.href?.replace('/status', '');
+        if (href) {
+          newLutronStatus[href] = s.Level;
+        }
       });
       this.lutronStatus = newLutronStatus;
     } catch (e) {
@@ -660,19 +667,41 @@ export class HomectlDashboard extends LustrousElement {
 
   async fetchSonosSourceData(ip: string) {
     if (!ip) return;
+    this.sonosSourceController?.abort();
+    const controller = new AbortController();
+    this.sonosSourceController = controller;
+    const seq = ++this.sonosSourceSeq;
     this.loadingSonosSource = true;
     try {
       const [favResult, svcResult] = await Promise.all([
-        homectlApi.getSonosFavorites(ip).catch(() => ({ count: 0, favorites: [] })),
-        homectlApi.getSonosServices(ip).catch(() => ({ count: 0, services: [], default: undefined })),
+        homectlApi
+          .getSonosFavorites(ip, controller.signal)
+          .catch((err) => {
+            if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+              throw err;
+            }
+            return { count: 0, favorites: [] };
+          }),
+        homectlApi
+          .getSonosServices(ip, controller.signal)
+          .catch((err) => {
+            if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+              throw err;
+            }
+            return { count: 0, services: [], default: undefined };
+          }),
       ]);
-      this.sonosFavorites = favResult.favorites || [];
-      this.sonosServices = svcResult.services || [];
+      if (seq !== this.sonosSourceSeq || controller.signal.aborted) return;
+      this.sonosFavorites = Array.isArray(favResult.favorites) ? favResult.favorites : [];
+      this.sonosServices = Array.isArray(svcResult.services) ? svcResult.services : [];
       this.sonosDefaultService = svcResult.default;
     } catch (e) {
+      if (controller.signal.aborted || (e instanceof Error && e.name === 'AbortError')) return;
       console.warn('Failed to load Sonos source data for', ip, e);
     } finally {
-      this.loadingSonosSource = false;
+      if (seq === this.sonosSourceSeq) {
+        this.loadingSonosSource = false;
+      }
     }
   }
 

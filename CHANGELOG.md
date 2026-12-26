@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Go Toolchain & Module Security:** Bumped workspace Go floor to `1.26.12` (`1.27.5` in `evals/mcp`), upgraded `golang.org/x/net@v0.64.0`, `golang.org/x/crypto@v0.60.0`, `github.com/pion/dtls/v3@v3.1.14`, `github.com/modelcontextprotocol/go-sdk@v1.9.1`, and `github.com/mark3labs/mcp-go@v1.10.0` to clear all `govulncheck` advisories.
+- **GitHub Actions Node 24 Pinning:** Upgraded all pinned workflow action SHAs across `ci.yml`, `docs.yml`, and `release.yml` (`checkout@v7.0.1`, `setup-go@v7.1.0`, `setup-node@v7.2.0`, `configure-pages@v6.0.0`, `upload-pages-artifact@v5.0.1`, `deploy-pages@v5.0.1`, `attest-build-provenance@v4.2.2`).
+- **Web UI & Starlight Docs Dependencies:** Upgraded `@ghchinoy/lustrous-lit` from `0.2.0` to `0.6.0` in `ui/`, and upgraded `astro@7.5.3` / `@astrojs/starlight@0.43.4` with `css-select` / `css-what` security overrides in `docs/` (`0` npm audit advisories).
+
+### Fixed
+- **API & Frontend Hardening:** Disabled HTTP redirects on `/api/sonos/art` proxy requests to block redirect-based SSRF, added upfront `id`/`action` validation on `/api/roborock/control`, added `ResponseHeaderTimeout` on `/api/roborock/events` SSE proxying, serialized empty REST API slices as `[]`, added `AbortController` + monotonic sequence guards to Sonos source loading in `ui/src/dashboard.ts`, and hardened `ui/src/api.ts` `fetch` parsing (`204`/invalid-JSON handling and `AbortSignal` support).
+- **Go Test Readability:** Standardized test failure messages across `cmd/mcp-sonos`, `modules/roborock`, `pkg/config`, `ui`, `tests/mcpe2e`, and `evals/mcp` to include function names and inputs.
+
 ## [0.5.0] - 2026-12-15
 
 _Native Go Roborock vertical (local server + direct LAN mode + MCP/skill/plugin), Lustrous Lit Web UI migration, Sonos & Roborock MCP schema hardening, and two-layer MCP stdio E2E + Genkit Go SDK eval suites._

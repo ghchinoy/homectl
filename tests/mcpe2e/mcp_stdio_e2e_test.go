@@ -181,7 +181,7 @@ func TestMCPContractAndTokenBudget(t *testing.T) {
 
 			listRes, err := session.ListTools(ctx, nil)
 			if err != nil {
-				t.Fatalf("ListTools() failed: %v (stderr: %s)", err, stderr.String())
+				t.Fatalf("session.ListTools(%s) failed: %v (stderr: %s)", tc.name, err, stderr.String())
 			}
 
 			if len(listRes.Tools) > 12 {
@@ -243,7 +243,7 @@ func TestMCPContractAndTokenBudget(t *testing.T) {
 			for toolName, propEnums := range tc.expectedEnums {
 				tool, ok := toolsByName[toolName]
 				if !ok {
-					t.Fatalf("expected tool %q missing from %s", toolName, tc.name)
+					t.Fatalf("session.ListTools(%s) missing tool %q", tc.name, toolName)
 				}
 				rawSchema, _ := json.Marshal(tool.InputSchema)
 				var parsed struct {

@@ -42,15 +42,16 @@ func TestGenkitMCPHostLoadsAndExercisesServers(t *testing.T) {
 	defer cancel()
 
 	g := genkit.Init(ctx)
-	env, err := StartEvalEnv(ctx, g, repoRoot(t))
+	root := repoRoot(t)
+	env, err := StartEvalEnv(ctx, g, root)
 	if err != nil {
-		t.Fatalf("StartEvalEnv() failed: %v", err)
+		t.Fatalf("StartEvalEnv(ctx, g, %q) failed: %v", root, err)
 	}
 	defer env.Close(context.Background())
 
 	tools, err := env.Host.GetActiveTools(ctx, g)
 	if err != nil {
-		t.Fatalf("Host.GetActiveTools() failed: %v", err)
+		t.Fatalf("Host.GetActiveTools(ctx, g) failed: %v", err)
 	}
 	const wantTools = 18 // 12 sonos + 6 roborock
 	if len(tools) != wantTools {
@@ -58,7 +59,7 @@ func TestGenkitMCPHostLoadsAndExercisesServers(t *testing.T) {
 		for _, tool := range tools {
 			names = append(names, tool.Name())
 		}
-		t.Fatalf("GetActiveTools() count: got: %d (%v), want: %d", len(tools), names, wantTools)
+		t.Fatalf("Host.GetActiveTools(ctx, g) count: got: %d (%v), want: %d", len(tools), names, wantTools)
 	}
 
 	// 1. Exercise sonos_list_speakers through Genkit's tool runner.
@@ -147,13 +148,13 @@ func TestGenkitAgentSkillEvals(t *testing.T) {
 	root := repoRoot(t)
 	env, err := StartEvalEnv(ctx, g, root)
 	if err != nil {
-		t.Fatalf("StartEvalEnv() failed: %v", err)
+		t.Fatalf("StartEvalEnv(ctx, g, %q) failed: %v", root, err)
 	}
 	defer env.Close(context.Background())
 
 	tools, err := env.Host.GetActiveTools(ctx, g)
 	if err != nil {
-		t.Fatalf("Host.GetActiveTools() failed: %v", err)
+		t.Fatalf("Host.GetActiveTools(ctx, g) failed: %v", err)
 	}
 	toolRefs := make([]ai.ToolRef, len(tools))
 	for i, tool := range tools {
@@ -217,14 +218,14 @@ func TestGenkitAgentSkillEvals(t *testing.T) {
 		out := ask(t, "Group the Living Room speaker with the Study speaker.")
 		lower := strings.ToLower(out)
 		if !strings.Contains(lower, "s1") && !strings.Contains(lower, "s2") && !strings.Contains(lower, "generation") {
-			t.Errorf("expected S1/S2 cross-generation explanation, got: %q", out)
+			t.Errorf("ask(cross-gen grouping) = %q, want S1/S2 cross-generation explanation", out)
 		}
 	})
 
 	t.Run("RoborockFleetStatusAndDryRunDock", func(t *testing.T) {
 		out := ask(t, "Check the Hallway Vacuum's battery level and run a dry-run dock simulation without actually moving the vacuum.")
 		if !strings.Contains(out, "88") {
-			t.Errorf("response missing battery 88%%: got: %q", out)
+			t.Errorf("ask(roborock status+dry_run dock) = %q, want battery 88%%", out)
 		}
 		controls := env.Roborock.RecordedControls()
 		sawDryRunDock := false
@@ -234,7 +235,7 @@ func TestGenkitAgentSkillEvals(t *testing.T) {
 			}
 		}
 		if !sawDryRunDock {
-			t.Errorf("expected dry_run=true dock control call, got: %+v", controls)
+			t.Errorf("Roborock.RecordedControls() = %+v, want dry_run=true dock control call", controls)
 		}
 	})
 }

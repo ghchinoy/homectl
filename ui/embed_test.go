@@ -10,7 +10,7 @@ import (
 func TestDistFS_EmbeddedBundleContainsIndexHTML(t *testing.T) {
 	sub, ok := DistFS()
 	if !ok || sub == nil {
-		t.Fatal("DistFS() = (_, false), want embedded ui/dist filesystem")
+		t.Fatalf("DistFS(embed_ui) = (%v, %v), want embedded ui/dist filesystem", sub, ok)
 	}
 	data, err := fs.ReadFile(sub, "index.html")
 	if err != nil || len(data) == 0 {

@@ -131,7 +131,7 @@ func TestCameraBootstrapValidation(t *testing.T) {
 	}
 	// 16 chars (>15) must fail validation.
 	if _, err := CameraBootstrapEndpoints("roborock.vacuum.a288", "example.com:555/", "us"); err == nil {
-		t.Fatalf("expected error for 16-char token.r")
+		t.Fatalf("CameraBootstrapEndpoints(%q, %q, %q) = nil error, want error for 16-char token.r", "roborock.vacuum.a288", "example.com:555/", "us")
 	}
 }
 
